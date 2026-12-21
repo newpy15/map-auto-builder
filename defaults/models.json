@@ -1,0 +1,21 @@
+{
+  "_설명": "모델은 Claude, Codex 2종만. 앱이 로그인된 CLI 를 직접 실행한다(API 키 사용 금지, 자식 프로세스 환경에서 ANTHROPIC_API_KEY/OPENAI_API_KEY 제거). 프롬프트는 stdin 으로 전달. args 의 {OPT} 자리에 optionalArgs 가 들어가며, 옵션을 인식 못 하면 optionalArgs 없이 한 번 더 시도한다. 아래 플래그는 사용자의 Paseo 설정(Bypass / Full access)을 따른 값이다.",
+  "roles": {
+    "code": {
+      "name": "챗지피티",
+      "provider": "codex",
+      "command": "codex",
+      "args": ["exec", "--sandbox", "danger-full-access", "{OPT}", "-"],
+      "optionalArgs": ["--skip-git-repo-check"],
+      "strengths": "코드·데이터·맵 생성 스크립트"
+    },
+    "studio": {
+      "name": "클로드",
+      "provider": "claude",
+      "command": "claude",
+      "args": ["-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"],
+      "optionalArgs": [],
+      "strengths": "Studio 조작·검증·디자인 점검·기획·교차 검토"
+    }
+  }
+}
