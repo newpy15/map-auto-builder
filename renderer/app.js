@@ -140,23 +140,23 @@ async function loadDocs() {
 async function loadStats() {
   const pre = h('pre', { class: 'doc full' }, '불러오는 중...');
   const add = h('button', { class: 'primary', disabled: true }, '이 수치를 주간 점검에 넣기');
-  $('#view-stats').replaceChildren(h('h3', {}, '성과'),
+  $('#view-stats').replaceChildren(h('h3', {}, '접속·수익'),
     h('p', { class: 'meta' }, '게시한 게임만 보입니다. 접속자는 로블록스 공개 정보, 나머지는 게임에 넣은 지표 스크립트(src/Metrics.server.lua)의 기록입니다. 웹에서 산 상품은 매출에 빠집니다.'),
     h('div', { class: 'row2' }, h('button', { onclick: loadStats }, '새로 읽기'), add), pre);
   const r = await call('mapStats');
-  if (!r) { pre.textContent = '읽지 못했습니다. "내 맵"에서 이 맵의 ID 를 등록했는지 확인하세요.'; return; }
+  if (!r) { pre.textContent = '읽지 못했습니다. "내 게임"에서 이 맵의 ID 를 등록했는지 확인하세요.'; return; }
   pre.textContent = [r.problem, r.text].filter(Boolean).join('\n\n');
-  if (r.days.length) { add.disabled = false; add.onclick = async () => { if (await call('submitMetrics', { text: r.text })) toast('지표에 기록했습니다. 운영 요청에서 주간 점검을 실행하세요'); }; }
+  if (r.days.length) { add.disabled = false; add.onclick = async () => { if (await call('submitMetrics', { text: r.text })) toast('지표에 기록했습니다. 수정 요청에서 주간 점검을 실행하세요'); }; }
 }
 
-// ---------- 내 맵 ----------
+// ---------- 내 게임 ----------
 let mapsSel = null; let mapsData = { maps: [], current: '', apiKeySet: false }; const mapCheck = {};
 async function loadMaps() { const r = await call('listMaps'); if (r) mapsData = r; mapsSel ??= mapsData.maps.find((m) => m.root === mapsData.current)?.id ?? null; renderMaps(); }
 function renderMaps() {
   const root = $('#view-maps'); if (!root) return; root.replaceChildren();
   const { maps, current, apiKeySet } = mapsData;
   const name = h('input', { type: 'text', placeholder: '맵 이름' }), uni = h('input', { type: 'text', placeholder: 'Universe ID(숫자, 없으면 비워 두기)' }), plc = h('input', { type: 'text', placeholder: 'Place ID(숫자)' });
-  root.append(h('div', { class: 'home' }, h('h2', {}, '내 맵'),
+  root.append(h('div', { class: 'home' }, h('h2', {}, '내 게임'),
     h('p', { class: 'meta' }, `ROBLOX_API_KEY: ${apiKeySet ? '설정됨(값은 앱이 저장하지 않음)' : '미설정 — 환경변수를 넣고 앱을 다시 켜야 합니다'} · 맵을 누르면 그 프로젝트로 전환되고 업데이트·민원·주간 점검을 할 수 있습니다.`),
     h('div', { class: 'stages' }, ...maps.map((m) => h('div', { class: `stage ${m.root === current ? 'running' : ''}`, style: 'cursor:pointer', onclick: async () => { mapsSel = m.id; renderMaps(); if (m.root !== current) await switchMap(m.id); } },
       h('b', {}, m.name), h('span', {}, `Universe ${m.universeId || '-'} · Place ${m.placeId || '-'}`), h('span', {}, `버전 ${m.version ?? 0} · ${m.history?.[0] ? new Date(m.history[0].at).toLocaleDateString('ko-KR') + ' 업데이트' : '기록 없음'}`), m.root === current ? h('span', {}, '지금 열린 프로젝트') : null))),
@@ -189,8 +189,8 @@ async function switchMap(id) {
 function mapDetail() {
   const m = mapsData.maps.find((x) => x.id === mapsSel); if (!m) return null;
   const open = m.root === mapsData.current; const chk = mapCheck[m.id];
-  const kind = h('select', {}, ...[['complaint', '유저 민원'], ['bug', '버그 수정'], ['balance', '밸런스 조정'], ['content', '콘텐츠 추가'], ['event', '이벤트']].map(([v, l]) => h('option', { value: v }, l)));
-  const text = h('textarea', { rows: 3, placeholder: '업데이트 내용이나 유저 민원을 적으세요' });
+  const kind = h('select', {}, ...REQUEST_KINDS.map(([v, l]) => h('option', { value: v }, l)));
+  const text = h('textarea', { rows: 3, placeholder: '바꾸고 싶은 것을 그냥 적으세요. 예) 시즌 패스는 위쪽 버튼으로 열게 해줘' });
   const note = h('input', { type: 'text', placeholder: '게시 기록 메모(예: 1.1 겨울 이벤트)' });
   const url = h('input', { type: 'text', placeholder: '게임 주소 붙여 넣기 (예: https://www.roblox.com/games/123456/…)', 'aria-label': '게임 주소' });
   return h('div', { class: 'inbox', style: 'margin-top:18px' }, h('div', { class: 'ititle' }, m.name), h('div', { class: 'meta' }, `폴더 ${m.root}`),
@@ -242,7 +242,7 @@ function buildChat() {
     if (chatTarget === 'plan') ok = await call('submitPlan', { title: v.split('\n')[0].slice(0, 40), text: v });
     else ok = await call('sendMessage', chatTarget, v);
     if (!ok) return;
-    pushFeed({ who: 'me', text: (chatTarget === 'plan' ? '[기획서 접수] ' : `@${snap.roles[chatTarget].name} `) + v });
+    pushFeed({ who: 'me', text: (chatTarget === 'plan' ? '[기획서 넣기] ' : `@${snap.roles[chatTarget].name} `) + v });
     if (snap.mode !== 'running') pushFeed({ who: 'sys', text: '접수됨. 왼쪽 "시작"을 눌러야 진행됩니다.' });
     ta.value = '';
   };
@@ -261,7 +261,7 @@ async function renderTools() {
   if (sig === toolsSig) return; toolsSig = sig;
   const root = $('#view-chat'); const bar = $('#chat-tools');
   const items = [h('button', { class: 'round', title: '문서 파일 불러오기', onclick: async () => { const f = await call('pickFile'); if (f) root._ta.value += (root._ta.value ? '\n\n' : '') + f.text; } }, '+'),
-    chip([...roles.map((k) => [k, snap.roles[k].name]), ['plan', '기획서 접수']], chatTarget, (v) => { chatTarget = v; renderTools(); }, '보낼 곳')];
+    chip([...roles.map((k) => [k, snap.roles[k].name]), ['plan', '기획서 넣기']], chatTarget, (v) => { chatTarget = v; renderTools(); }, '보낼 곳')];
   if (r) {
     const c = catalog[r.provider] ?? { models: [], efforts: [] };
     const mopts = [['', r.usage?.model ? `기본 (${r.usage.model})` : '기본 모델'], ...c.models.map((x) => [x.slug, x.name])];
@@ -330,13 +330,16 @@ async function gateText(t) {
 }
 async function showResult(t) {
   boardSel = { id: t.id, title: t.title, text: '불러오는 중...' }; renderBoard();
-  const [done, review] = await Promise.all(['done', 'review'].map((d) => call('readDoc', `handoff/${d}/${t.id}.md`)));
+  const [done, review, stuck] = await Promise.all(['done', 'review', 'blocked'].map((d) => call('readDoc', `handoff/${d}/${t.id}.md`)));
   if (boardSel?.id !== t.id) return;
   if (t.status === 'human') { boardSel.text = await gateText(t); renderBoard(); $('#view-board .result')?.scrollIntoView({ block: 'nearest' }); return; }
   const has = (x) => x && x !== '(문서가 아직 없습니다)';
-  boardSel.text = [`■ 결과 보고\n${has(done) ? done : '아직 없습니다.'}`, `■ 상대 모델 검토\n${has(review) ? review : '검토 기록이 없습니다.'}`].join('\n\n');
+  boardSel.text = [...(t.status === 'blocked' ? [`■ 막힌 이유와 해결안\n${has(stuck) ? stuck : '아직 없습니다. 작성 중이면 잠시 뒤 다시 눌러 주세요.'}`] : []), `■ 결과 보고\n${has(done) ? done : '아직 없습니다.'}`, `■ 상대 모델 검토\n${has(review) ? review : '검토 기록이 없습니다.'}`].join('\n\n');
   renderBoard(); $('#view-board .result')?.scrollIntoView({ block: 'nearest' });
 }
+// 에이전트는 작업량을 알려 주지 않으므로 퍼센트는 단계 기준: 제작 → 검토 → 완료
+const STEP_PCT = { running: 33, reviewing: 66, human: 90, passed: 100 };
+const meter = (pct, label) => h('div', { class: 'ubar' }, h('div', { class: 'ulabel' }, h('span', {}, label), h('span', {}, `${pct}%`)), h('div', { class: 'track' }, h('div', { class: 'fill', style: `width:${pct}%` })));
 function renderBoard() {
   const root = $('#view-board'); root.replaceChildren();
   root.append(h('div', { class: 'info' },
@@ -347,6 +350,8 @@ function renderBoard() {
     h('span', {}, 'ROBLOX_API_KEY: ', h('b', {}, snap.apiKeySet ? '설정됨' : '미설정')),
     snap.stopFile ? h('span', { class: 'warn' }, 'STOP 파일 있음') : null));
   if (boardSel) root.append(h('div', { class: 'inbox result' }, h('div', { class: 'ititle' }, `${boardSel.id} ${boardSel.title}`), h('pre', { class: 'doc' }, boardSel.text), h('button', { onclick: () => { boardSel = null; renderBoard(); } }, '닫기')));
+  const done = snap.tasks.filter((t) => t.status === 'passed').length;
+  if (snap.tasks.length) root.append(meter(Math.round(done / snap.tasks.length * 100), `전체 일감 ${done}/${snap.tasks.length} 통과`));
   const cols = h('div', { class: 'cols' });
   for (const st of ['todo', 'running', 'reviewing', 'human', 'blocked', 'passed']) {
     const items = snap.tasks.filter((t) => t.status === st);
@@ -355,6 +360,7 @@ function renderBoard() {
       const card = h('div', { class: `card ${st}` },
         h('div', {}, h('span', { class: 'id' }, t.id), ' ', t.title),
         h('div', { class: 'meta' }, `${t.model}${t.fixRounds ? ` · 수정 ${t.fixRounds}회` : ''}${t.deps.length ? ` · 선행 ${t.deps.join(',')}` : ''}${t.stuck ? ' · 선행 일감이 막혀 대기' : ''}`));
+      if (st === 'running' || st === 'reviewing') card.append(meter(STEP_PCT[st], st === 'reviewing' ? '2/3 검토 중' : t.fixRounds ? '1/3 수정 중' : '1/3 제작 중'));
       if (t.reason) card.append(h('div', { class: 'why' }, (t.gateKind ? `[${GATE[t.gateKind] ?? t.gateKind}] ` : '') + t.reason));
       if (st === 'human') card.append(h('button', { class: 'ok', onclick: async () => { if (confirm(`${t.id} 을(를) 승인합니다.\n${t.reason}\n\n승인하면 다음 단계가 진행됩니다. 계속할까요?`)) { await call('approve', t.id); toast(`${t.id} 승인`); } } }, '승인'));
       if (st === 'blocked') card.append(h('button', { onclick: async () => { await call('retry', t.id); } }, '다시 시도'));
@@ -364,7 +370,7 @@ function renderBoard() {
     cols.append(col);
   }
   root.append(cols);
-  if (!snap.tasks.length) root.append(h('p', { class: 'meta' }, '일감이 없습니다. "기획서 접수"에서 기획서를 넣으면 기획 완성 → 교차 비판 → 역할 분담 일감이 만들어집니다.'));
+  if (!snap.tasks.length) root.append(h('p', { class: 'meta' }, '일감이 없습니다. "기획서 넣기"에서 기획서를 넣으면 기획 완성 → 교차 비판 → 역할 분담 일감이 만들어집니다.'));
 }
 
 // ---------- 에이전트 ----------
@@ -406,13 +412,13 @@ function appendAgentLine(p) {
   }
 }
 
-// ---------- 기획서 접수 ----------
+// ---------- 기획서 넣기 ----------
 function buildPlan() {
   const root = $('#view-plan');
   const title = h('input', { type: 'text', id: 'plan-title', value: '새 기획서' });
   const text = h('textarea', { id: 'plan-text', rows: 16, placeholder: '기획서를 붙여 넣거나 파일을 불러오세요' });
   const out = h('div', { class: 'meta' });
-  root.append(h('h2', {}, '기획서 접수'), h('div', { class: 'form' },
+  root.append(h('h2', {}, '기획서 넣기'), h('div', { class: 'form' },
     h('p', { class: 'meta' }, '접수하면 P1(기획 완성, Claude) → P2(교차 비판, Codex) → P3(역할 분담, tasks.next.json 검증 후 병합) 일감이 만들어지고, 병합된 일감이 이어서 실행됩니다. 되묻지 않고 빈 항목은 [가설]로 채웁니다.'),
     h('label', {}, '제목'), title,
     h('div', { class: 'row2' }, h('button', { onclick: async () => { const f = await call('pickFile'); if (f) { text.value = f.text; if (title.value === '새 기획서') title.value = f.path.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''); } } }, '파일 불러오기')),
@@ -423,21 +429,22 @@ function buildPlan() {
     } }, '접수'), out)));
 }
 
-// ---------- 운영 요청 ----------
+// ---------- 수정 요청 ----------
+const REQUEST_KINDS = [['change', '고치기·바꾸기 (대부분 이것)'], ['content', '새 기능·이벤트 (기획부터)'], ['complaint', '유저 불만 분석']];
 function buildOps() {
   const root = $('#view-ops');
-  const kind = h('select', { id: 'ops-kind' }, ...[['complaint', '유저 민원'], ['bug', '버그 수정'], ['balance', '밸런스 조정'], ['content', '콘텐츠 추가'], ['event', '이벤트']].map(([v, l]) => h('option', { value: v }, l)));
-  const text = h('textarea', { id: 'ops-text', rows: 8, placeholder: '예) 보급 상자가 두 번 열립니다 / 2주차 웨이브가 너무 어렵습니다 / 겨울 이벤트 맵 장식' });
+  const kind = h('select', { id: 'ops-kind' }, ...REQUEST_KINDS.map(([v, l]) => h('option', { value: v }, l)));
+  const text = h('textarea', { id: 'ops-text', rows: 8, placeholder: '예) 시즌 패스는 가판대 말고 위쪽 버튼으로 열게 해줘 / 보급 상자가 두 번 열려 / 2번째 웨이브가 너무 어려워' });
   const money = h('input', { type: 'checkbox', id: 'ops-money' });
   const out = h('div', { class: 'meta' });
-  root.append(h('h2', {}, '운영 요청 (출시 후 업데이트)'), h('div', { class: 'form' },
+  root.append(h('h2', {}, '내 요청 (제작자)'), h('div', { class: 'form' },
     h('label', {}, '어느 맵인가요? (아래 요청·지표·주간 점검이 이 맵에 들어갑니다)'), h('select', { id: 'ops-map' }),
-    h('p', { class: 'meta' }, '요청은 docs/UPDATE_REQUEST.md 에 기록되고 일감(R번호)으로 만들어집니다. 버그·밸런스는 Codex, 이벤트·콘텐츠는 Claude 기획 후 Codex 구현. 기본은 저장만 하며 게시는 tools/PUBLISH_OK 가 있을 때만입니다.'),
-    h('label', {}, '종류'), kind, h('label', {}, '내용'), text,
+    h('p', { class: 'meta' }, '게임을 바꾸는 요청은 여기에 적습니다. 요청마다 일감이 만들어지고 검토를 거칩니다. 게임에 바로 게시되지는 않습니다.'),
+    h('label', {}, '바꾸고 싶은 것을 적으세요'), text, h('label', {}, '처리 방식 (잘 모르겠으면 그대로 두세요)'), kind,
     h('label', {}, money, ' 가격·확률·결제 변경 포함(체크하면 사람 승인 관문이 추가됨)'),
     h('div', { class: 'row2' }, h('button', { class: 'primary', onclick: async () => {
       const r = await call('submitRequest', { kind: kind.value, text: text.value, touchesMoney: money.checked });
-      if (r) { out.textContent = `접수 완료: ${r.ids.join(', ')}`; text.value = ''; toast('운영 요청을 접수했습니다'); }
+      if (r) { out.textContent = `접수 완료: ${r.ids.join(', ')}`; text.value = ''; toast('수정 요청을 접수했습니다'); }
     } }, '요청 접수'), out)));
   const mt = h('textarea', { id: 'metrics-text', rows: 6, placeholder: '대시보드 수치를 붙여 넣으세요. 예)\n기간 12/11~12/17\n동시접속 평균 85 / 최고 210 / 최저 12\n다음날 복귀 24%, 7일 복귀 9%\n매출: 달빛 바늘 58%, 야광 프레스 27%, 공연장 15%\n구매 시점: 결과 화면 61%, 로비 상점 39%' });
   root.append(h('div', { class: 'form', style: 'margin-top:26px' }, h('h2', {}, '운영 지표 · 주간 점검'),
@@ -446,16 +453,39 @@ function buildOps() {
       h('button', { class: 'primary', onclick: async () => { if (await call('submitWeeklyReview')) { toast('주간 점검을 시작했습니다. 보고서가 나오면 홈의 승인함에 올라옵니다.'); if (snap.mode === 'idle' || snap.mode === 'stopped') await call('start'); } } }, '지금 주간 점검 실행')),
     h('div', { id: 'liveops-box', class: 'meta' })));
 }
-// 운영 요청·지표·주간 점검은 여기서 고른 맵(= 열린 프로젝트)에 들어간다
-async function loadOpsMaps() {
+// 수정 요청·지표·주간 점검은 여기서 고른 맵(= 열린 프로젝트)에 들어간다
+async function loadOpsMaps(id = '#ops-map') {
   const r = await call('listMaps'); if (!r) return;
-  const sel = $('#ops-map'); const cur = r.maps.find((m) => m.root === r.current);
+  const sel = $(id); const cur = r.maps.find((m) => m.root === r.current);
   sel.replaceChildren(...(cur ? [] : [h('option', { value: '' }, `등록 안 된 폴더: ${r.current}`)]), ...r.maps.map((m) => h('option', { value: m.id }, `${m.name} (버전 ${m.version ?? 0})`)));
   sel.value = cur?.id ?? '';
   sel.onchange = async () => {
     if (sel.value) await switchMap(sel.value);
-    loadOpsMaps();
+    loadOpsMaps(id);
   };
+}
+// ---------- 유저 의견함 ----------
+function buildFeedback() {
+  const text = h('textarea', { id: 'fb-text', rows: 6, placeholder: '디스코드·댓글에서 플레이어가 한 말을 그대로 붙여 넣으세요. 여러 사람 것을 한꺼번에 넣어도 됩니다.' });
+  $('#view-feedback').append(h('h2', {}, '유저 의견함'), h('div', { class: 'form' },
+    h('label', {}, '어느 맵인가요?'), h('select', { id: 'fb-map' }),
+    h('p', { class: 'meta' }, '붙여 넣으면 AI가 같은 말끼리 묶어 줍니다. 여기서 "만들기"를 누른 것만 일감이 됩니다.'),
+    text,
+    h('div', { class: 'row2' }, h('button', { class: 'primary', onclick: async () => {
+      if (await call('submitFeedback', text.value)) { text.value = ''; toast(snap.mode === 'running' ? '접수했습니다. 정리가 끝나면 아래에 나타납니다.' : '접수했습니다. "시작"을 눌러야 정리됩니다.'); }
+    } }, '의견 넣기')),
+    h('div', { id: 'fb-list' })));
+}
+let fbSig = null;
+async function loadFeedback() {
+  const items = await call('listFeedback'); if (!Array.isArray(items)) return;
+  const sig = JSON.stringify(items); if (sig === fbSig) return; fbSig = sig;
+  const act = (id, a) => async () => { if (await call('actFeedback', id, a)) { if (a === 'make') toast('일감으로 만들었습니다. 진행 상황에서 볼 수 있습니다.'); loadFeedback(); } };
+  $('#fb-list').replaceChildren(...(items.length ? items.map((x) => h('div', { class: 'inbox', style: 'margin-top:10px' },
+    h('div', { class: 'ititle' }, x.text), h('div', { class: 'meta' }, `${x.count}명` + (x.status === 'made' ? ` · 일감 ${x.taskId}` : x.status === 'hold' ? ' · 보류' : '')),
+    x.status === 'made' ? null : h('div', { class: 'row2' }, h('button', { class: 'primary', onclick: act(x.id, 'make') }, '만들기'),
+      h('button', { onclick: act(x.id, x.status === 'hold' ? 'new' : 'hold') }, x.status === 'hold' ? '보류 해제' : '보류'))))
+    : [h('p', { class: 'meta' }, '아직 정리된 의견이 없습니다.')]));
 }
 function renderOpsStatus() {
   const box = $('#liveops-box'); if (!box) return;
@@ -465,10 +495,10 @@ function renderOpsStatus() {
   box.replaceChildren(h('label', {}, cb, ` 7일마다 자동으로 주간 점검 시작 (앱이 실행 중일 때만 · 다음 예정 ${lv.enabled ? next : '꺼짐'})`));
 }
 
-// ---------- 점검 결과 ----------
+// ---------- 자동 검사 ----------
 function buildChecks() {
   const root = $('#view-checks');
-  root.append(h('h2', {}, '점검 결과'), h('div', { class: 'row2', style: 'margin-bottom:10px' }, h('button', { class: 'primary', id: 'run-checks', onclick: async () => { await call('runChecks', []); } }, '전체 점검 실행'), h('span', { class: 'meta' }, '파일 규칙 점검입니다. 재미·플레이 검증은 보드의 Studio 일감에서 합니다. ' + '지시 장부(tools/ledger.json) 기반 9종')), h('div', { id: 'checks-table' }));
+  root.append(h('h2', {}, '자동 검사'), h('div', { class: 'row2', style: 'margin-bottom:10px' }, h('button', { class: 'primary', id: 'run-checks', onclick: async () => { await call('runChecks', []); } }, '전체 점검 실행'), h('span', { class: 'meta' }, '파일 규칙 점검입니다. 재미·플레이 검증은 보드의 Studio 일감에서 합니다. ' + '지시 장부(tools/ledger.json) 기반 9종')), h('div', { id: 'checks-table' }));
 }
 const CHECK_INFO = {
   models_two_only: ['모델 구성', '클로드·챗지피티 두 모델만 쓰는지'],
@@ -537,14 +567,18 @@ async function buildSettings() {
     h('div', { class: 'mforms' }, ...forms.map((x) => x.el)), h('div', { class: 'row2' }, h('button', { class: 'primary', onclick: applyForm }, '모델 설정 저장')),
     h('label', {}, '고급: models.json 직접 편집'), ta,
     h('div', { class: 'row2' }, h('button', { id: 'models-save', onclick: async () => { if (await call('saveModels', ta.value)) toast('models.json 저장'); } }, '저장'), h('button', { onclick: buildSettings }, '되돌리기')),
-    h('label', {}, '엔진 설정(tools/harness/config.json 에서 변경)'),
+    h('label', {}, '시간당 실행 한도(1~100). 에이전트를 한 시간에 몇 번까지 실행할지 정합니다. 올리면 빨리 진행되고 Claude·ChatGPT 사용량도 빨리 줄어듭니다.'),
+    h('div', { class: 'row2' }, h('input', { type: 'number', id: 'run-limit', min: 1, max: 100, value: settings.cfg.maxWakesPerHour }),
+      h('button', { id: 'run-limit-save', onclick: async () => { if (await call('setRunLimit', $('#run-limit').value)) { toast('저장했습니다. 바로 적용됩니다.'); await buildSettings(); } } }, '저장')),
+    h('label', {}, '그 밖의 엔진 설정(tools/harness/config.json 에서 변경)'),
     h('pre', { class: 'log', style: 'max-height:200px' }, JSON.stringify(settings.cfg, null, 2))));
 }
 
 // ---------- 공통 ----------
 function renderHeader() {
   if (snap.tokenSaver && $('#saver').value !== snap.tokenSaver) $('#saver').value = snap.tokenSaver;
-  const b = $('#mode'); b.textContent = MODE[snap.mode] ?? snap.mode; b.className = `badge ${snap.mode}`;
+  const wait = snap.headline?.startsWith('시간당') ? snap.headline : ''; // 한도 대기 중이면 어느 화면에서든 이유가 보이게
+  const b = $('#mode'); b.className = wait ? 'paused' : snap.mode; b.title = b.lastElementChild.textContent = wait || (MODE[snap.mode] ?? snap.mode); // 불빛: 초록 실행, 주황 멈춤·대기, 빨강 중지
   $('#btn-start').disabled = snap.mode === 'running' || snap.mode === 'paused';
   $('#btn-pause').disabled = snap.mode !== 'running';
   $('#btn-resume').disabled = !(snap.mode === 'paused' || snap.mode === 'stopped');
@@ -560,6 +594,7 @@ function render() {
   else if (currentView === 'agents') renderAgents();
   else if (currentView === 'checks') renderChecks();
   else if (currentView === 'ops') renderOpsStatus();
+  else if (currentView === 'feedback') loadFeedback();
 }
 function show(view) {
   currentView = view;
@@ -570,13 +605,14 @@ function show(view) {
   if (view === 'docs') loadDocs();
   if (view === 'stats') loadStats();
   if (view === 'ops') loadOpsMaps();
+  if (view === 'feedback') { loadOpsMaps('#fb-map'); fbSig = null; loadFeedback(); }
   render();
 }
 
 async function init() {
   document.documentElement.dataset.theme = localStorage.theme || 'dark'; $('#theme').addEventListener('click', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.theme = t; });
   $('#saver').addEventListener('change', (e) => call('setTokenSaver', e.target.value));
-  buildHome(); buildChat(); buildPlan(); buildOps(); buildChecks();
+  buildHome(); buildChat(); buildPlan(); buildOps(); buildFeedback(); buildChecks();
   for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => show(b.dataset.view));
   $('#btn-start').addEventListener('click', () => call('start'));
   $('#btn-pause').addEventListener('click', () => call('pause'));
@@ -586,7 +622,9 @@ async function init() {
   bridge.on('engine:agent-line', appendAgentLine);
   snap = await call('snapshot');
   for (const role of ROLE_ORDER()) { const lines = await call('agentLog', role); if (Array.isArray(lines)) { agentBuf[role] = lines.map((l) => ({ role, ...l })); for (const l of agentBuf[role].slice(-60)) pushFeed({ who: role, text: l.line, taskId: l.taskId }); } }
-  $('#cur-map').textContent = `지금 맵: ${snap.root.split(/[\\/]/).pop()}`;
+  // 모든 메뉴는 여기 보이는 게임의 것이다. 폴더 이름 대신 등록한 게임 이름을 보여 주고, 누르면 바꾸러 간다
+  const mine = (await call('listMaps'))?.maps.find((m) => m.root === snap.root);
+  $('#cur-map').replaceChildren(h('button', { title: '다른 게임으로 바꾸기', onclick: () => show('maps') }, `작업 중: ${mine?.name ?? snap.root.split(/[\\/]/).pop()} ▸`));
   show(sessionStorage.view || currentView);
 }
 init();

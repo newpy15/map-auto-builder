@@ -2,9 +2,12 @@
 -- 게임 쪽 연결: 진행 단계는 player:SetAttribute("Stage", n), 개발자 상품 구매는 ServerScriptService.MetricPurchase:Fire(이름, 로벅스)
 local Players = game:GetService("Players")
 -- 게시 전 place 는 GetDataStore 가 오류를 낸다. 그때도 게임과 이벤트 연결은 살아 있어야 한다(저장은 아래 pcall 에서 실패)
-local _, store = pcall(function()
+local opened, store = pcall(function()
 	return game:GetService("DataStoreService"):GetDataStore("Metrics_v1")
 end)
+if not opened then
+	store = nil -- pcall 이 돌려준 오류 문자열을 저장소로 쓰지 않는다
+end
 local FLUSH = 60
 
 local pending = {}
@@ -27,7 +30,7 @@ local function merge(into, from)
 end
 
 local function flush()
-	if next(pending) == nil then return end
+	if not store or next(pending) == nil then return end
 	local batch = pending
 	pending = {}
 	local ok, err = pcall(function()
@@ -47,7 +50,7 @@ local function onJoin(player)
 	add(pending, "sessions", 1)
 	local today = os.time() // 86400
 	local kind
-	local ok = pcall(function()
+	local ok = store ~= nil and pcall(function()
 		-- 키에 UserId 가 들어가야 삭제 요청(RTBF) 템플릿 User_{UserId} 가 동작한다
 		store:UpdateAsync("User_" .. player.UserId, function(old)
 			local rec = old or { first = today }

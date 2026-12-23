@@ -1,5 +1,5 @@
 // Electron 메인 프로세스: 엔진을 띄우고 IPC 로 화면과 연결한다(로컬 서버 없음).
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Notification } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -23,10 +23,24 @@ async function openEngine(root) {
   engine = new EngineClass(root);
   await engine.load();
   const send = (ch, p) => { if (win && !win.isDestroyed()) win.webContents.send(ch, p); };
-  engine.on('state', (s) => send('engine:state', s));
+  const status = new Map(engine.snapshot().tasks.map((t) => [t.id, t.status]));
+  engine.on('state', (s) => { send('engine:state', s); notifyChanges(status, s.tasks); });
   engine.on('agent-line', (l) => send('engine:agent-line', l));
   engine.on('log', (l) => send('engine:log', l));
   return engine;
+}
+
+// 다른 일을 하고 있어도 알 수 있게 윈도우 알림을 띄운다.
+const NOTICE = { reviewing: '검토 시작', passed: '통과', blocked: '막힘 — 확인 필요', human: '승인 필요' };
+function notifyChanges(seen, tasks) {
+  for (const t of tasks) {
+    const prev = seen.get(t.id); seen.set(t.id, t.status);
+    if (prev === t.status || !NOTICE[t.status] || !Notification.isSupported()) continue;
+    const n = new Notification({ title: `${NOTICE[t.status]} · ${t.id}`, body: t.reason || t.title, silent: t.status === 'reviewing' });
+    n.on('click', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+    n.show();
+    if (t.status === 'blocked' || t.status === 'human') win?.flashFrame(true);
+  }
 }
 
 function handle(name, fn) {
@@ -61,6 +75,7 @@ function registerIpc() {
   handle('setLiveops', (p) => engine.setLiveops(p));
   handle('listReports', async () => { const d = path.join(engine.root, 'docs', 'reports'); try { return fs.readdirSync(d).filter((f) => f.endsWith('.md')).sort(); } catch { return []; } });
   handle('setTokenSaver', (m) => engine.setTokenSaver(m));
+  handle('setRunLimit', (n) => engine.setRunLimit(n));
   // ---- 내 맵(출시한 맵 목록). 키는 저장하지 않고 ID·폴더·이력만 앱 설정 폴더의 maps.json 에 둔다. ----
   handle('listMaps', () => ({ maps: readMaps(), current: engine.root, apiKeySet: !!process.env.ROBLOX_API_KEY }));
   handle('saveMap', (m) => {
@@ -116,6 +131,9 @@ function registerIpc() {
   });
   handle('readDoc', (rel) => engine.readDoc(rel));
   handle('submitRequest', (p) => engine.submitRequest(p));
+  handle('submitFeedback', (t) => engine.submitFeedback(t));
+  handle('listFeedback', () => engine.listFeedback());
+  handle('actFeedback', (id, a) => engine.actFeedback(id, a));
   handle('runChecks', (names) => engine.runChecksNow(names));
   handle('agentLog', (role) => engine.getAgentLog(role));
   handle('getModels', () => ({ text: JSON.stringify(engine.models, null, 2), file: path.join(engine.root, 'tools', 'models.json') }));
@@ -172,9 +190,13 @@ const single = app.requestSingleInstanceLock();
 if (!single) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  // 윈도우 알림은 앱 식별자가 있어야 뜬다.
+  app.setAppUserModelId(app.isPackaged ? 'local.map.autobuilder' : process.execPath);
   app.whenReady().then(async () => {
     try { await openEngine(process.env.MAPAPP_SELFTEST ? (process.env.MAPAPP_ROOT || defaultRoot()) : currentRoot()); } catch (e) { dialog.showErrorBox('엔진 시작 실패', e.stack || e.message); }
     registerIpc();
+    // --autostart: 다시 켠 뒤 바로 이어서 진행한다(사용자가 중지해 둔 상태면 그대로 둔다).
+    if (process.argv.includes('--autostart') && engine && !fs.existsSync(engine.stopPath)) engine.start().catch((e) => dialog.showErrorBox('자동 시작 실패', e.message));
     setInterval(() => { engine?.refreshUsage().catch(() => {}); }, 10000);
     await createWindow();
     if (process.env.MAPAPP_SELFTEST) selfTest(process.env.MAPAPP_SELFTEST).catch((e) => { console.error(e); app.exit(1); });

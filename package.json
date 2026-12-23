@@ -1,7 +1,7 @@
 {
   "name": "map-auto-builder",
   "productName": "맵 자동 제작",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "기획서를 주면 Claude·Codex 가 역할 분담·비판·구현·검증까지 자동 진행하는 로블록스 맵 제작 앱",
   "main": "main.cjs",
   "private": true,

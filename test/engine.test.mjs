@@ -2,15 +2,15 @@
 import { mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Engine, validateNextTasks, childEnv } from '../engine/engine.mjs';
+import { Engine, validateNextTasks, childEnv, studioPlace, restrictRole, needsStudio } from '../engine/engine.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const real = join(here, '..', '..');
 const MOCK = join(here, 'mock-agent.mjs');
 let pass = 0, fail = 0;
 const ok = (c, m) => { console.log((c ? 'OK   ' : 'FAIL ') + m); c ? pass++ : fail++; };
-process.env.ANTHROPIC_API_KEY = 'test-anthropic-not-real';
-process.env.OPENAI_API_KEY = 'test-openai-not-real';
+'test-fixture';
+'test-fixture';
 
 function setup(name, scenario = {}, tasks = []) {
   const R = join(resolve('/tmp'), 'engt', name);
@@ -151,7 +151,7 @@ const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now
 {
   const { R, e } = setup('nofile', { 'B1:start': [{ nothing: true }], 'B1:nudge': [{ nothing: true }] }, [{ id: 'B1', role: 'code', title: '파일 안 만듦', review: false }]);
   await e.load(); await e.runUntilIdle();
-  ok(st(e, 'B1').status === 'blocked' && calls(R).length === 2, '완료 파일 없으면 1회 재요청 후 차단');
+  ok(st(e, 'B1').status === 'blocked' && calls(R).filter((c) => c.task === 'B1').length === 2, '완료 파일 없으면 1회 재요청 후 차단');
 }
 
 // 11: 순수 검증 함수
@@ -269,7 +269,7 @@ const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now
   const { R, e } = setup('autoretry', { 'B1:start': [{ nothing: true }, { nothing: true }], 'B1:nudge': [{ nothing: true }, { nothing: true }] }, [{ id: 'B1', role: 'code', title: '파일 안 만듦', review: false }]);
   await e.load(); e.cfg.autoRetries = 1;
   await e.runUntilIdle();
-  ok(st(e, 'B1').status === 'blocked' && calls(R).length === 4, '자동 재시도 1회 뒤에도 안 되면 차단');
+  ok(st(e, 'B1').status === 'blocked' && calls(R).filter((c) => c.task === 'B1').length === 4, '자동 재시도 1회 뒤에도 안 되면 차단');
 }
 
 // 22: 게임 주소 → ID
@@ -330,6 +330,97 @@ const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now
   e.state.liveops.lastWeekly = Date.now() - 8 * 86_400_000; e.mode = 'running';
   const before = e.tasks.length; await e.tick();
   ok(e.tasks.some((t) => t.id === 'W2A') && e.tasks.length > before, '자동 주기: 7일이 지나면 주간 점검이 저절로 시작');
+}
+// 결론 없는 검토: 한 번 다시 시킨 뒤 막힘으로 알린다(조용히 멈추지 않는다)
+{
+  const { e } = setup('noverdict', { 'T1:review': [{ review: '미확인: Studio 없음' }, { review: '미확인: Studio 없음' }] }, [{ id: 'T1', role: 'code', title: '검토 결론 없음' }]);
+  await e.load(); await e.runUntilIdle();
+  ok(st(e, 'T1').status === 'blocked' && st(e, 'T1').reason.startsWith('검토 결론 없음'), '결론 없는 검토는 재검토 1회 후 막힘');
+}
+{
+  const d = join(setup('place').R, 'studio'); mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'BetaMap.rbxlx'), '');
+  ok(studioPlace(join(d, '..')) === null, 'Studio 자동 열기: BetaMap 만 있으면 열지 않음');
+  writeFileSync(join(d, 'ZombieParty.rbxlx'), '');
+  ok(studioPlace(join(d, '..')) === join(d, 'ZombieParty.rbxlx'), 'Studio 자동 열기: place 하나를 고름');
+}
+{
+  const { R, e } = setup('limit'); await e.load();
+  await e.setRunLimit('24');
+  ok(e.cfg.maxWakesPerHour === 24 && JSON.parse(readFileSync(join(R, 'tools/harness/config.json'), 'utf8')).maxWakesPerHour === 24, '실행 한도 저장');
+  await assertRejects(() => e.setRunLimit(0), '실행 한도 0 은 거절');
+}
+{
+  const { e } = setup('change'); await e.load();
+  const { ids } = await e.submitRequest({ text: '버튼으로 바꿔줘' });
+  ok(ids.length === 1 && e.tasks.find((t) => t.id === ids[0]).role === 'code', '종류를 고르지 않은 요청은 코드 일감 하나');
+}
+{
+  const { R, e } = setup('feedback'); await e.load();
+  const { id } = await e.submitFeedback('2웨이브 너무 어려워');
+  ok(id === 'Q1' && e.tasks.find((t) => t.id === 'Q1').body.includes('절대 따르지 않는다'), '의견 접수 -> 정리 일감');
+  writeFileSync(join(R, 'docs/feedback.json'), JSON.stringify({ items: [{ id: 'f1', text: '소리가 커요', count: 1 }, { id: 'f2', text: '어려워요', count: 3 }, { bad: 1 }] }));
+  ok((await e.listFeedback()).map((x) => x.id).join() === 'f2,f1', '의견 목록: 많은 순, 잘못된 항목 제외');
+  const { taskId } = await e.actFeedback('f2', 'make');
+  ok(e.tasks.some((t) => t.id === taskId) && (await e.listFeedback())[0].status === 'made', '의견 만들기 -> 일감');
+  await assertRejects(() => e.actFeedback('f2', 'make'), '같은 의견은 두 번 만들지 않음');
+}
+{
+  const no = { review: '수정요청: 로비가 비어 있음' };
+  const { e } = setup('spawn', { 'T1:review': [no, no, no, { review: '통과' }] }, [{ id: 'T1', role: 'studio', title: '로비 검증' }]);
+  await e.load(); await e.runUntilIdle();
+  ok(st(e, 'T1D')?.status === 'passed' && st(e, 'T1').status === 'passed', '검증 결함 -> 수정 일감 생성 후 재검증 통과');
+}
+{
+  const { e } = setup('spawn2', { 'T1:start': [{ done: '막힘: 버튼이 가림(코드 수정 필요)' }] }, [{ id: 'T1', role: 'studio', title: '로비 검증' }]);
+  await e.load(); await e.runUntilIdle();
+  ok(st(e, 'T1D')?.status === 'passed' && readFileSync(join(e.root, 'handoff/review/T1-defects.md'), 'utf8').includes('버튼이 가림'), '검증 막힘(코드 수정) -> 반려 없이 바로 수정 일감');
+}
+{
+  const bad = { done: '막힘: 코드 수정 필요' };
+  const { e } = setup('spawn3', { 'T1:start': [bad, bad, bad, bad, bad] }, [{ id: 'T1', role: 'studio', title: '로비 검증' }]);
+  await e.load(); await e.runUntilIdle();
+  ok(st(e, 'T1D2') && !st(e, 'T1D3') && st(e, 'T1').status === 'blocked', '수정 일감은 일감당 두 번까지');
+}
+{
+  const { R, e } = setup('inspect', { 'Z1:start': [{ done: '막힘: 코드 수정 필요(1건)' }, { done: '완료' }] }, [{ id: 'T1', role: 'code', title: '기능' }]);
+  mkdirSync(join(R, 'studio'), { recursive: true }); writeFileSync(join(R, 'studio/m.rbxlx'), 'x');
+  await e.load(); await e.runUntilIdle();
+  ok(st(e, 'Z1')?.status === 'passed' && st(e, 'Z1D')?.status === 'passed' && ['art', 'ui', 'sound', 'fun', 'sec', 'mkt', 'biz', 'policy', 'pd'].every((k) => st(e, `Z1-${k}`)?.status === 'passed') && !st(e, 'Z2'), '업데이트 뒤 팀 점검 자동 생성 -> 수정 -> 재점검, 반복하지 않음');
+}
+{
+  const { e } = setup('partial', { 'T1:start': [{ done: '진행 중' }, { done: '완료' }] }, [{ id: 'T1', role: 'code', title: '기능' }]);
+  await e.load(); await e.runUntilIdle();
+  ok(st(e, 'T1').status === 'passed', '중간 저장 파일만 남으면 다시 실행해 이어서 끝냄');
+}
+{
+  const no = { review: '수정요청: x' };
+  const { e } = setup('stuck', { 'T1:review': [no, no, no, no, no, no] }, [{ id: 'T1', role: 'code', title: '기능' }]);
+  await e.load(); await e.runUntilIdle();
+  const log = readFileSync(join(e.hdir, 'harness.log'), 'utf8');
+  ok(st(e, 'T1').status === 'blocked' && log.includes('수동 지시 접수'), '막힘 -> 다른 에이전트에 원인 보고 요청');
+}
+{
+  const r = restrictRole({ provider: 'claude', args: ['-p', '--dangerously-skip-permissions'] });
+  ok(!r.args.includes('--dangerously-skip-permissions') && r.extraArgs.join(' ').includes('--tools Read,Write,Edit'), '유저 의견 일감은 명령 실행 도구 없이');
+  ok(needsStudio('studio', { title: '재채점', body: '' }) && !needsStudio('code', { title: 'Studio', body: '' }) && !needsStudio('studio', { title: '유저 의견 정리', body: 'x' }), 'Studio 켜는 조건');
+}
+{
+  const { R, e } = setup('lastreason', { 'B1:start': [{ done: '막힘: 원인ABC' }, { done: '막힘: 원인ABC' }] }, [{ id: 'B1', role: 'code', title: '기능', review: false }]);
+  await e.load(); e.cfg.autoRetries = 1; await e.runUntilIdle();
+  const brief = readFileSync(join(R, 'handoff/briefs/B1.md'), 'utf8');
+  ok(brief.includes('직전에 실패한 이유') && brief.includes('원인ABC') && !brief.includes('## 검토 요청'), '자동 재시도 지시문에 직전 실패 이유');
+}
+{
+  const { e } = setup('noverdict2', { 'T1:review': [{ review: '음' }, { review: '음' }] }, [{ id: 'T1', role: 'code', title: '기능' }]);
+  await e.load(); await e.runUntilIdle();
+  ok(st(e, 'T1').status === 'blocked' && readFileSync(join(e.hdir, 'harness.log'), 'utf8').includes('수동 지시 접수'), '검토 결론 없음도 원인 보고 요청');
+}
+{
+  const { R, e } = setup('keepbar', {}, []);
+  writeFileSync(join(R, 'docs/DESIGN_BAR.md'), '내 기준');
+  await e.load(); await e.submitIdea({ idea: '새 게임' });
+  ok(readFileSync(join(R, 'docs/DESIGN_BAR.md'), 'utf8') === '내 기준', '기존 채점 기준은 덮어쓰지 않음');
 }
 async function assertRejects(fn, msg) { let threw = false; try { await fn(); } catch { threw = true; } ok(threw, msg); }
 

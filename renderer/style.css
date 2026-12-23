@@ -131,3 +131,10 @@ nav button.active { background:var(--blue); color:#fff; }
 .tag { display:inline-block; min-width:52px; text-align:center; border-radius:8px; padding:0 6px; margin-right:6px; font-size:11px; font-weight:700; background:var(--btn); }
 .tag.running { background:var(--blue); color:#fff; } .tag.reviewing { background:var(--purple); color:#fff; } .tag.blocked { background:var(--red); color:#fff; } .tag.human { background:var(--abg); color:var(--amber); }
 .mcard.running, .mcard.passed { border-color:var(--line); } .mcard.running { border-color:var(--blue); }
+
+#mode { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--dim); }
+.led { width:12px; height:12px; border-radius:50%; opacity:.2; }
+.led.g { background:#1fbf5b; } .led.a { background:#f5a300; } .led.r { background:#e5383b; }
+#mode.running .g, #mode.paused .a, #mode.idle .a, #mode.stopped .r { opacity:1; }
+#view-board > .ubar { max-width:420px; margin-bottom:12px; } .card .ubar { margin-top:6px; }
+#cur-map button { width:100%; text-align:left; }
