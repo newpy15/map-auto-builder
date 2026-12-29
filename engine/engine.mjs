@@ -1,4 +1,4 @@
-// 맵 자동 제작 엔진: 일감 선택 -> 프롬프트 -> 모델 CLI 직접 실행 -> 완료파일 판정 -> 자동 점검 -> 교차 검토 -> 수정 루프 -> 승인 관문.
+// BlockCrew 엔진: 일감 선택 -> 프롬프트 -> 모델 CLI 직접 실행 -> 완료파일 판정 -> 자동 점검 -> 교차 검토 -> 수정 루프 -> 승인 관문.
 // paseo 의존 없음. 모델은 로그인된 claude / codex CLI 를 runner.mjs 로 직접 실행한다(API 키 환경변수는 자식 프로세스에서 제거).
 import { EventEmitter } from 'node:events';
 import { join, resolve, isAbsolute, dirname, sep } from 'node:path';
@@ -18,6 +18,7 @@ export const DEFAULT_CONFIG = {
   stopFile: 'tools/STOP', pollSeconds: 30, maxWakesPerHour: 50, maxFixRounds: 0 /* 0 = 수정 횟수 무제한 */, autoRetries: 1,
   taskTimeoutMinutes: 120, limitCooldownMinutes: 30, errorBackoffMinutes: 2, globalCheckMinutes: 10,
   planChecks: ['planning_axes'], opsChecks: ['legacy_terms', 'no_secret_in_files'],
+  autoFix: true, // 회사 보고에 '지금 고침'이 있으면 바로 고치기 일감을 만든다
   tokenSaver: 'on', // off | on | max — 토큰 절약 모드(포니테일 방식: 최소 변경·짧은 응답·필요한 파일만 읽기, 기획·점검 일감은 가볍게 실행)
 };
 // 열 수 있는 place 가 하나일 때만 돌려준다. 옛 BetaMap 은 열지 않는다.
@@ -182,6 +183,7 @@ export class Engine extends EventEmitter {
     for (const k of ['tasks', 'roles', 'sessions']) st[k] ??= {};
     for (const k of ['outbox', 'wakes', 'decisionKeys', 'manual']) st[k] ??= [];
     this.state = st;
+    st.autoFix ??= { last: this.lastReportTask()?.id ?? null, ids: [] }; // 이 기능이 생기기 전의 보고는 건드리지 않는다
     this.usage = (st.usage ??= {});
     for (const t of this.tasks) this.state.tasks[t.id] ??= { status: 'todo', fixRounds: 0, history: [] };
     return this;
@@ -760,7 +762,7 @@ export class Engine extends EventEmitter {
       this.lastGlobal = Date.now();
       Object.assign(this.lastChecks, await runChecks(this, Object.keys(ALL)));
     }
-    if (this.mode === 'running') await this.addInspection();
+    if (this.mode === 'running') { await this.addInspection(); await this.fixFromReport(); }
     const active = this.jobs.size > 0 || state.outbox.length > 0 || this.tasks.some((t) => {
       const st = state.tasks[t.id].status;
       return st === 'running' || st === 'reviewing' || (st === 'todo' && !this.stuck(t));
@@ -784,6 +786,29 @@ export class Engine extends EventEmitter {
     const since = this.tasks.slice(this.tasks.findLastIndex((t) => t.inspect) + 1);
     if (!since.some((t) => this.models.roles[t.role]?.provider === 'codex' && !t.fix)) return;
     await this.addTeamChecks();
+  }
+
+  lastReportTask() { return this.tasks.findLast((t) => /^Z\d+-pd$/.test(t.id) && this.state.tasks[t.id]?.status === 'passed'); }
+
+  // 새 회사 보고(PD)가 나오면 '지금 고침' 항목을 바로 일감으로 만든다.
+  // 자동 수정만 다시 점검해 나온 보고는 고치지 않고 홈에 남긴다(보고 -> 수정 -> 보고가 끝없이 돌지 않게).
+  async fixFromReport() {
+    const pd = this.lastReportTask(); const a = this.state.autoFix;
+    if (!pd || pd.id === a.last || !this.tasks.every((t) => this.state.tasks[t.id]?.status === 'passed')) return;
+    a.last = pd.id;
+    const rel = 'docs/reports/priority.md';
+    if (this.cfg.autoFix === false || !(await readText(join(this.root, rel), '')).includes('지금 고')) return;
+    const batch = (t) => t.id.startsWith(pd.id.slice(0, -2));
+    const before = this.tasks.slice(0, this.tasks.findIndex(batch));
+    const trigger = before.slice(before.findLastIndex((t) => t.inspect) + 1).filter((t) => !t.fix);
+    if (trigger.length && trigger.every((t) => a.ids.includes(t.id))) return this.log(`${pd.id}: 자동 수정 뒤의 보고입니다. 더 고칠지는 홈에서 정해 주세요`);
+    const { ids } = await this.submitRequest({ kind: 'change', text: `회사 보고의 지금 고칠 항목 처리. ${rel} 를 읽고 지금 고쳐야 한다고 적은 항목을 우선순위대로 고친다. 사람이 할 일과 다음 업데이트 항목은 하지 않는다.` });
+    a.ids.push(...ids);
+    await this.log(`${pd.id} 보고 -> 바로 고치기 ${ids.join(', ')}`);
+  }
+  async setAutoFix(on) {
+    const f = join(this.hdir, 'config.json'); const cur = await readJson(f, {}); cur.autoFix = !!on;
+    await writeJson(f, cur); this.cfg.autoFix = !!on; this.emitState(); return true;
   }
 
   async addTeamChecks() {

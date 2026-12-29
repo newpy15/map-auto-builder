@@ -14,6 +14,8 @@ const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); } catch { return {}; } };
 const writeSettings = (s) => { fs.mkdirSync(path.dirname(settingsPath()), { recursive: true }); fs.writeFileSync(settingsPath(), JSON.stringify(s, null, 2)); };
 // 프로젝트 폴더 기본값: 앱 폴더의 상위(맵). 설치본/포터블이면 실행 파일 폴더의 상위.
+// 앱 이름을 바꿔도 등록한 게임·설정이 남도록 설정 폴더는 처음 이름 그대로 쓴다(--user-data-dir 를 준 시험은 제외)
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), '맵 자동 제작'));
 const defaultRoot = () => process.env.MAPAPP_ROOT || (app.isPackaged ? path.resolve(process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath), '..') : path.resolve(__dirname, '..'));
 const currentRoot = () => readSettings().root || defaultRoot();
 
@@ -33,6 +35,8 @@ async function openEngine(root) {
 // 다른 일을 하고 있어도 알 수 있게 윈도우 알림을 띄운다.
 const NOTICE = { reviewing: '검토 시작', passed: '통과', blocked: '막힘 — 확인 필요', human: '승인 필요' };
 function notifyChanges(seen, tasks) {
+  // 마지막 일감이 통과하는 순간 한 번: 보고를 보라고 알린다
+  if (tasks.length && tasks.every((t) => t.status === 'passed') && tasks.some((t) => seen.has(t.id) && seen.get(t.id) !== 'passed') && Notification.isSupported()) new Notification({ title: '일이 모두 끝났습니다', body: '홈에서 회사 보고를 확인하세요.' }).show();
   for (const t of tasks) {
     const prev = seen.get(t.id); seen.set(t.id, t.status);
     if (prev === t.status || !NOTICE[t.status] || !Notification.isSupported()) continue;
@@ -74,6 +78,8 @@ function registerIpc() {
   handle('submitWeeklyReview', () => engine.submitWeeklyReview());
   handle('setLiveops', (p) => engine.setLiveops(p));
   handle('listReports', async () => { const d = path.join(engine.root, 'docs', 'reports'); try { return fs.readdirSync(d).filter((f) => f.endsWith('.md')).sort(); } catch { return []; } });
+  handle('latestReport', () => { const d = path.join(engine.root, 'docs', 'reports'); try { const [r] = fs.readdirSync(d).filter((f) => f.endsWith('.md')).map((f) => ({ rel: `docs/reports/${f}`, at: fs.statSync(path.join(d, f)).mtimeMs })).sort((a, b) => b.at - a.at); return r ?? null; } catch { return null; } });
+  handle('setAutoFix', (on) => engine.setAutoFix(on));
   handle('setTokenSaver', (m) => engine.setTokenSaver(m));
   handle('setRunLimit', (n) => engine.setRunLimit(n));
   // ---- 내 맵(출시한 맵 목록). 키는 저장하지 않고 ID·폴더·이력만 앱 설정 폴더의 maps.json 에 둔다. ----
@@ -154,7 +160,7 @@ function registerIpc() {
 }
 
 async function createWindow() {
-  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 900, minHeight: 600, title: '맵 자동 제작', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 900, minHeight: 600, title: 'BlockCrew', icon: path.join(__dirname, 'renderer', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.setMenuBarVisibility(false);
   if (process.env.MAPAPP_SELFTEST) win.webContents.on('console-message', (_e, level, message) => console.log('[renderer]', level, message));
   await win.loadFile(path.join(__dirname, 'renderer', 'index.html'));

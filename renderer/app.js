@@ -34,6 +34,26 @@ function renderUsage() {
         r?.at ? h('span', { class: 'meta' }, `갱신 ${new Date(r.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`) : null));
   }));
 }
+// 일이 다 끝나면 가장 최근 보고서를 홈에 올린다. 확인을 누르면 같은 보고서는 다시 안 뜬다
+async function showReport(box) {
+  const key = `report:${snap.root}`; const r = await call('latestReport');
+  if (!r?.rel || localStorage.getItem(key) === `${r.rel}:${r.at}`) return;
+  const text = await call('readDoc', r.rel); if (typeof text !== 'string') return;
+  const lead = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#') && !l.startsWith('|')) ?? '';
+  const full = h('pre', { class: 'doc', hidden: true }, text);
+  box.querySelector('.report')?.remove();
+  const seen = () => { localStorage.setItem(key, `${r.rel}:${r.at}`); card.remove(); };
+  const go = h('button', { class: 'primary', onclick: async () => {
+    go.disabled = true;
+    const res = await call('submitRequest', { kind: 'change', text: `회사 보고의 지금 고칠 항목 처리. ${r.rel} 를 읽고 지금 고쳐야 한다고 적은 항목을 우선순위대로 고친다. 사람이 할 일과 다음 업데이트 항목은 하지 않는다.` });
+    if (!res) { go.disabled = false; return; }
+    seen(); toast(`접수: ${res.ids.join(', ')}. 진행 화면에서 볼 수 있습니다.`);
+    if (snap.mode === 'idle' || snap.mode === 'stopped') await call('start'); else if (snap.mode === 'paused') await call('resume');
+  } }, '보고대로 고치기 시작');
+  const card = h('div', { class: 'inbox report' }, h('div', { class: 'ititle' }, '일이 모두 끝났습니다 · 회사 보고'), h('p', {}, lead.replaceAll('**', '')), full,
+    h('div', { class: 'row2' }, go, h('button', { onclick: () => { full.hidden = !full.hidden; } }, '전체 보기'), h('button', { onclick: seen }, '확인만')));
+  box.prepend(card);
+}
 function renderHome() {
   const box = $('#home-dyn'); if (!box) return;
   const gates = snap.tasks.filter((t) => t.status === 'human');
@@ -60,6 +80,7 @@ function renderHome() {
     card.append(h('div', { class: 'row2' }, ok, ['plan_approval', 'weekly_review'].includes(g.gateKind) ? [c, h('button', { onclick: async () => { if (!c.value.trim()) { toast('수정 의견을 적어 주세요', true); return; } if (await call('requestRevision', g.id, c.value)) { delete drafts[g.id]; homeSig = ''; toast('수정 요청을 보냈습니다'); } } }, '수정 요청')] : null));
     box.append(card);
   }
+  if (snap.tasks.length && snap.tasks.every((t) => t.status === 'passed')) showReport(box);
   if (snap.tasks.length) {
     const cnt = (x) => snap.tasks.filter((t) => t.status === x).length;
     box.append(h('button', { class: 'statusline', onclick: () => show('board') }, `${snap.headline || MODE[snap.mode]} · 진행 ${cnt('running') + cnt('reviewing')} · 대기 ${cnt('todo')} · 막힘 ${cnt('blocked')} ›`));
@@ -505,6 +526,7 @@ async function buildSettings() {
   };
   const saver = h('select', { id: 'saver' }, ...[['off', '끄기'], ['on', '절약'], ['max', '최대한 절약']].map(([v, l]) => h('option', { value: v, selected: v === (snap.tokenSaver ?? 'off') }, l)));
   saver.addEventListener('change', () => call('setTokenSaver', saver.value));
+  const auto = h('input', { type: 'checkbox', checked: settings.cfg.autoFix !== false }); auto.addEventListener('change', async () => { if (await call('setAutoFix', auto.checked)) toast('저장했습니다'); });
   const limit = settings.cfg.maxWakesPerHour;
   const speeds = [[20, '천천히 (1시간에 20번)'], [50, '보통 (1시간에 50번)'], [100, '빠르게 (1시간에 100번)']];
   if (!speeds.some(([v]) => v === limit)) speeds.push([limit, `직접 정한 값 (1시간에 ${limit}번)`]);
@@ -512,6 +534,7 @@ async function buildSettings() {
   speed.addEventListener('change', async () => { if (await call('setRunLimit', speed.value)) toast('저장했습니다. 바로 적용됩니다.'); });
   root.append(h('div', { class: 'form settings' }, h('h2', {}, '설정'),
     h('h3', {}, '작업 속도'), speed, h('p', { class: 'meta' }, 'AI를 1시간에 몇 번까지 일하게 할지 정합니다. 빠를수록 Claude·ChatGPT 사용량이 빨리 줄어듭니다.'),
+    h('h3', {}, '보고 후 진행'), h('label', {}, auto, ' 회사 보고에 지금 고칠 것이 있으면 바로 고치기 (자동 수정 뒤의 보고는 내가 정함)'),
     h('h3', {}, '사용량 아끼기'), saver, h('p', { class: 'meta' }, '켜면 AI가 짧게 답하고 필요한 파일만 읽습니다. 기획·점검 일은 더 가볍게 실행합니다.'),
     h('p', { class: settings.studio ? 'meta' : 'warn' }, settings.studio ? 'Roblox Studio 연결 준비됨. 한 AI의 사용량이 다 되면 다른 AI가 Studio 일까지 이어받습니다.' : 'Roblox Studio 연결이 없습니다. Studio 를 설치하고, Studio 의 AI 설정에서 MCP 서버를 켠 뒤 앱을 다시 켜 주세요.'),
     h('h3', {}, 'AI 팀원'), h('div', { class: 'mforms' }, ...forms.map((x) => x.el)), h('div', { class: 'row2' }, h('button', { class: 'primary', onclick: applyForm }, '팀원 설정 저장')),
@@ -532,10 +555,11 @@ async function buildSettings() {
 function renderHeader() {
   const wait = snap.headline?.startsWith('시간당') ? snap.headline : ''; // 한도 대기 중이면 어느 화면에서든 이유가 보이게
   const b = $('#mode'); b.className = wait ? 'paused' : snap.mode; b.title = b.lastElementChild.textContent = wait || (MODE[snap.mode] ?? snap.mode); // 불빛: 초록 실행, 주황 멈춤·대기, 빨강 중지
-  $('#btn-start').disabled = snap.mode === 'running' || snap.mode === 'paused';
-  $('#btn-pause').disabled = snap.mode !== 'running';
-  $('#btn-resume').disabled = !(snap.mode === 'paused' || snap.mode === 'stopped');
-  $('#btn-stop').disabled = snap.mode === 'idle' || snap.mode === 'stopped';
+  // 지금 누를 수 있는 것만 보인다: 큰 버튼 하나(시작·일시정지·재개)와 작은 중지
+  $('#btn-start').hidden = snap.mode !== 'idle';
+  $('#btn-pause').hidden = snap.mode !== 'running';
+  $('#btn-resume').hidden = !(snap.mode === 'paused' || snap.mode === 'stopped');
+  $('#btn-stop').hidden = !(snap.mode === 'running' || snap.mode === 'paused');
 }
 function render() {
   if (!snap) return;
@@ -578,7 +602,7 @@ async function init() {
   for (const role of ROLE_ORDER()) { const lines = await call('agentLog', role); if (Array.isArray(lines)) { agentBuf[role] = lines.map((l) => ({ role, ...l })); for (const l of agentBuf[role].slice(-60)) pushFeed({ who: role, text: l.line, taskId: l.taskId }); } }
   // 모든 메뉴는 여기 보이는 게임의 것이다. 폴더 이름 대신 등록한 게임 이름을 보여 주고, 누르면 바꾸러 간다
   const mine = (await call('listMaps'))?.maps.find((m) => m.root === snap.root);
-  $('#cur-map').replaceChildren(h('button', { title: '다른 게임으로 바꾸기', onclick: () => show('maps') }, `작업 중: ${mine?.name ?? snap.root.split(/[\\/]/).pop()} ▸`));
+  $('#cur-map').replaceChildren(h('button', { title: '다른 게임으로 바꾸기', onclick: () => show('maps') }, h('small', {}, '작업 중인 게임'), h('span', {}, mine?.name ?? snap.root.split(/[\\/]/).pop())));
   show(sessionStorage.view || currentView);
 }
 init();

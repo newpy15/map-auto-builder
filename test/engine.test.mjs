@@ -454,6 +454,20 @@ const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now
   ok(JSON.stringify(got?.argv ?? []).includes("mcp_servers.Roblox_Studio.args=['/c','C:\\\\Some Dir\\\\mcp.bat']"), '공백 있는 경로도 GPT 에 그대로 전달');
   ok(studioRole({ provider: 'claude' }, 'x', 'C:\\a b\\m.json').extraArgs.join(' ') === '--mcp-config "C:\\a b\\m.json"', '클로드에는 설정 파일로 전달');
 }
+// 새 회사 보고 -> 바로 고치기. 자동 수정만 점검한 보고는 다시 고치지 않는다
+{
+  const { R, e } = setup('autofix', {}, [{ id: 'A1', role: 'code', title: '작업', review: false }]);
+  await e.load(); e.mode = 'running';
+  mkdirSync(join(R, 'docs/reports'), { recursive: true }); writeFileSync(join(R, 'docs/reports/priority.md'), '| 지금 고침 1 | 경로 |');
+  const add = (list) => e.addTasks(list.map((t) => ({ body: 'x', deps: [], refs: [], checks: [], review: false, role: 'code', ...t })));
+  const fixes = () => e.tasks.filter((t) => /^R\d+/.test(t.id));
+  const run = async () => { await waitFor(async () => { await e.tick(); return e.tasks.every((t) => st(e, t.id)?.status === 'passed'); }); await e.tick(); };
+  await add([{ id: 'Z2-pd', title: '우선순위', inspect: true }]); await run();
+  ok(fixes().length === 1, '새 보고가 나오면 바로 고치기 일감 생성');
+  await run();
+  await add([{ id: 'Z3-pd', title: '우선순위', inspect: true }]); await run(); await e.tick();
+  ok(fixes().length === 1, '자동 수정 뒤의 보고는 다시 고치지 않음');
+}
 async function assertRejects(fn, msg) { let threw = false; try { await fn(); } catch { threw = true; } ok(threw, msg); }
 
 console.log(`\n통과 ${pass} / 실패 ${fail}`);

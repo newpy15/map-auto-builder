@@ -1,7 +1,7 @@
 {
   "name": "map-auto-builder",
-  "productName": "맵 자동 제작",
-  "version": "0.3.0",
+  "productName": "BlockCrew",
+  "version": "0.4.0",
   "description": "기획서를 주면 Claude·Codex 가 역할 분담·비판·구현·검증까지 자동 진행하는 로블록스 맵 제작 앱",
   "main": "main.cjs",
   "private": true,
@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "local.map.autobuilder",
-    "productName": "맵 자동 제작",
+    "productName": "BlockCrew",
     "files": [
       "main.cjs",
       "preload.cjs",
@@ -31,15 +31,16 @@
         "nsis",
         "portable"
       ],
-      "signAndEditExecutable": false
+      "icon": "renderer/icon.png",
+      "signAndEditExecutable": true
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "MapAutoBuilder-Setup-${version}.exe"
+      "artifactName": "BlockCrew-Setup-${version}.exe"
     },
     "portable": {
-      "artifactName": "MapAutoBuilder-${version}-portable.exe"
+      "artifactName": "BlockCrew-${version}-portable.exe"
     },
     "directories": {
       "output": "dist"

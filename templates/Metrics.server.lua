@@ -1,4 +1,4 @@
--- 맵 자동 제작 앱이 넣는 지표 기록(ServerScriptService 의 Script). 앱의 "성과" 화면이 읽는다.
+-- BlockCrew 앱이 넣는 지표 기록(ServerScriptService 의 Script). 앱의 "성과" 화면이 읽는다.
 -- 게임 쪽 연결: 진행 단계는 player:SetAttribute("Stage", n), 개발자 상품 구매는 ServerScriptService.MetricPurchase:Fire(이름, 로벅스)
 local Players = game:GetService("Players")
 -- 게시 전 place 는 GetDataStore 가 오류를 낸다. 그때도 게임과 이벤트 연결은 살아 있어야 한다(저장은 아래 pcall 에서 실패)
