@@ -138,7 +138,7 @@ function registerIpc() {
   handle('agentLog', (role) => engine.getAgentLog(role));
   handle('getModels', () => ({ text: JSON.stringify(engine.models, null, 2), file: path.join(engine.root, 'tools', 'models.json') }));
   handle('saveModels', async (text) => { let o; try { o = JSON.parse(text); } catch (e) { throw new Error('JSON 문법 오류: ' + e.message); } await engine.saveModels(o); return true; });
-  handle('getSettings', () => ({ root: engine.root, defaultRoot: defaultRoot(), cfg: engine.cfg, appVersion: app.getVersion(), userData: app.getPath('userData') }));
+  handle('getSettings', () => ({ studio: !!engine.studioMcp, root: engine.root, defaultRoot: defaultRoot(), cfg: engine.cfg, appVersion: app.getVersion(), userData: app.getPath('userData') }));
   handle('pickFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
   handle('pickFile', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '문서', extensions: ['md', 'txt', 'json'] }, { name: '모든 파일', extensions: ['*'] }] });
@@ -174,7 +174,7 @@ async function selfTest(outDir) {
   report.submitRequest = reqRes;
   const models = await win.webContents.executeJavaScript('window.api.getModels()');
   report.modelsRoles = Object.keys(JSON.parse(models.data.text).roles);
-  for (const v of ['board', 'agents', 'plan', 'ops', 'checks', 'settings']) {
+  for (const v of ['chat', 'maps', 'board', 'agents', 'ops', 'checks', 'settings']) {
     await win.webContents.executeJavaScript(`document.querySelector('[data-view="${v}"]').click()`);
     if (v === 'checks') { await win.webContents.executeJavaScript(`document.querySelector('#run-checks').click()`); await wait(1500); }
     await wait(500);

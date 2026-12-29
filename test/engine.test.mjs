@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync, copyFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Engine, validateNextTasks, childEnv, studioPlace, restrictRole, needsStudio } from '../engine/engine.mjs';
+import { Engine, validateNextTasks, childEnv, studioPlace, findStudio, restrictRole, needsStudio, studioRole } from '../engine/engine.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const real = join(here, '..', '..');
@@ -23,7 +23,7 @@ function setup(name, scenario = {}, tasks = []) {
   writeFileSync(join(R, 'sc.json'), JSON.stringify(scenario));
   writeFileSync(join(R, 'tools/harness/tasks.json'), JSON.stringify({ tasks: tasks.map((t) => ({ body: 'x', refs: [], checks: [], ...t })) }));
   process.env.MOCK_ROOT = R; process.env.MOCK_DIR = R; process.env.MOCK_SCENARIO = join(R, 'sc.json');
-  const e = new Engine(R, { config: { pollSeconds: 0.02, maxWakesPerHour: 200, limitCooldownMinutes: 0.0005, errorBackoffMinutes: 0.0005, globalCheckMinutes: 1e6, maxFixRounds: 2, autoRetries: 0, planChecks: ['models_two_only'] } });
+  const e = new Engine(R, { studioExe: null, studioMcp: null, config: { pollSeconds: 0.02, maxWakesPerHour: 200, limitCooldownMinutes: 0.0005, errorBackoffMinutes: 0.0005, globalCheckMinutes: 1e6, maxFixRounds: 2, autoRetries: 0, planChecks: ['models_two_only'] } });
   return { R, e };
 }
 const calls = (R) => (existsSync(join(R, 'mock-calls.log')) ? readFileSync(join(R, 'mock-calls.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -343,6 +343,11 @@ const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now
   ok(studioPlace(join(d, '..')) === null, 'Studio 자동 열기: BetaMap 만 있으면 열지 않음');
   writeFileSync(join(d, 'ZombieParty.rbxlx'), '');
   ok(studioPlace(join(d, '..')) === join(d, 'ZombieParty.rbxlx'), 'Studio 자동 열기: place 하나를 고름');
+  writeFileSync(join(d, 'ZombieParty-QA.rbxlx'), ''); writeFileSync(join(d, 'ZombieParty-Hub.rbxlx'), '');
+  ok(studioPlace(join(d, '..')) === join(d, 'ZombieParty.rbxlx'), 'Studio 자동 열기: QA 사본·허브는 무시');
+  ok(findStudio(d) === null, 'Studio 실행 파일이 없으면 켜지 않음');
+  mkdirSync(join(d, 'version-a')); writeFileSync(join(d, 'version-a', 'RobloxStudioBeta.exe'), '');
+  ok(findStudio(d) === join(d, 'version-a', 'RobloxStudioBeta.exe'), 'Studio 실행 파일 찾기');
 }
 {
   const { R, e } = setup('limit'); await e.load();
@@ -386,7 +391,7 @@ const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now
   const { R, e } = setup('inspect', { 'Z1:start': [{ done: '막힘: 코드 수정 필요(1건)' }, { done: '완료' }] }, [{ id: 'T1', role: 'code', title: '기능' }]);
   mkdirSync(join(R, 'studio'), { recursive: true }); writeFileSync(join(R, 'studio/m.rbxlx'), 'x');
   await e.load(); await e.runUntilIdle();
-  ok(st(e, 'Z1')?.status === 'passed' && st(e, 'Z1D')?.status === 'passed' && ['art', 'ui', 'sound', 'fun', 'sec', 'mkt', 'biz', 'policy', 'pd'].every((k) => st(e, `Z1-${k}`)?.status === 'passed') && !st(e, 'Z2'), '업데이트 뒤 팀 점검 자동 생성 -> 수정 -> 재점검, 반복하지 않음');
+  ok(st(e, 'Z1')?.status === 'passed' && st(e, 'Z1D')?.status === 'passed' && ['art', 'ui', 'sound', 'fun', 'sec', 'mkt', 'biz', 'policy', 'trend', 'trend2', 'pd'].every((k) => st(e, `Z1-${k}`)?.status === 'passed') && !st(e, 'Z2'), '업데이트 뒤 팀 점검 자동 생성 -> 수정 -> 재점검, 반복하지 않음');
 }
 {
   const { e } = setup('partial', { 'T1:start': [{ done: '진행 중' }, { done: '완료' }] }, [{ id: 'T1', role: 'code', title: '기능' }]);
@@ -421,6 +426,33 @@ const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now
   writeFileSync(join(R, 'docs/DESIGN_BAR.md'), '내 기준');
   await e.load(); await e.submitIdea({ idea: '새 게임' });
   ok(readFileSync(join(R, 'docs/DESIGN_BAR.md'), 'utf8') === '내 기준', '기존 채점 기준은 덮어쓰지 않음');
+}
+// 사용량 한도: 다른 쪽이 이어받되, 검토와 Studio 일감은 기다린다
+{
+  const { R, e } = setup('takeover', { 'C1:start': [{ exit: 1, stderr: 'Error: usage limit reached' }, {}] }, [
+    { id: 'C1', role: 'studio', title: '문서 정리' },
+    { id: 'C2', role: 'studio', title: 'Studio Play 확인', review: false },
+    { id: 'C3', role: 'studio', title: '자료 조사', review: false },
+  ]);
+  await e.load(); e.cfg.limitCooldownMinutes = 60;
+  const run = (fn) => waitFor(async () => { await e.tick(); return fn(); });
+  const ran = (task, kind, role) => calls(R).some((c) => c.task === task && c.kind === kind && c.role === role);
+  ok(await run(() => st(e, 'C3').status === 'passed' && st(e, 'C1').status === 'reviewing'), '한도에 걸린 클로드 일감을 GPT 가 이어서 처리');
+  ok(ran('C1', 'start', 'code') && ran('C3', 'start', 'code'), '이어받은 실행은 GPT');
+  ok(!ran('C1', 'review', 'code') && !ran('C1', 'review', 'studio'), '자기가 만든 것은 검토하지 않고 기다림');
+  ok(st(e, 'C2').status === 'todo' && !ran('C2', 'start', 'code'), 'Studio 일감은 이어받지 않음');
+  e.state.roles.studio.cooldownUntil = 0;
+  ok(await run(() => st(e, 'C1').status === 'passed' && st(e, 'C2').status === 'passed'), '클로드가 돌아오면 검토와 Studio 일감 처리');
+  ok(ran('C1', 'review', 'studio') && ran('C2', 'start', 'studio'), '검토와 Studio 는 클로드');
+}
+// Studio 연결이 있으면 Studio 일감도 이어받고, 연결은 실행할 때 넘긴다
+{
+  const { R, e } = setup('takeover-studio', { 'C1:start': [{ exit: 1, stderr: 'Error: usage limit reached' }, {}] }, [{ id: 'C1', role: 'studio', title: 'Studio Play 확인', review: false }]);
+  await e.load(); e.cfg.limitCooldownMinutes = 60; e.opts.studioMcp = 'C:\\Some Dir\\mcp.bat';
+  ok(await waitFor(async () => { await e.tick(); return st(e, 'C1').status === 'passed'; }), 'Studio 연결이 있으면 Studio 일감도 이어받음');
+  const got = calls(R).find((c) => c.task === 'C1' && c.role === 'code');
+  ok(JSON.stringify(got?.argv ?? []).includes("mcp_servers.Roblox_Studio.args=['/c','C:\\\\Some Dir\\\\mcp.bat']"), '공백 있는 경로도 GPT 에 그대로 전달');
+  ok(studioRole({ provider: 'claude' }, 'x', 'C:\\a b\\m.json').extraArgs.join(' ') === '--mcp-config "C:\\a b\\m.json"', '클로드에는 설정 파일로 전달');
 }
 async function assertRejects(fn, msg) { let threw = false; try { await fn(); } catch { threw = true; } ok(threw, msg); }
 

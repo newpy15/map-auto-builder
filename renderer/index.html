@@ -20,32 +20,29 @@
   </div>
   <div id="cur-map" class="meta"></div>
   <nav id="tabs">
-    <button data-view="home" class="active">새로 만들기</button>
-    <button data-view="maps">내 게임</button>
-    <button data-view="docs">기획서·보고서</button>
-    <button data-view="stats">접속·수익</button>
-    <button data-view="chat">지시하기</button>
-    <button data-view="board">진행 상황</button>
-    <button data-view="agents">작업 기록</button>
-    <button data-view="plan">기획서 넣기</button>
-    <button data-view="ops">내 요청</button>
-    <button data-view="feedback">유저 의견함</button>
-    <button data-view="checks">자동 검사</button>
-    <button data-view="settings">설정</button>
+    <button data-view="chat" data-group="chat" class="active">홈</button>
+    <button data-view="maps" data-group="maps">내 게임</button>
+    <button data-view="board" data-group="board">진행</button>
+    <button data-view="settings" data-group="settings">설정</button>
   </nav>
-  <label class="saver">토큰 절약<select id="saver"><option value="off">끔</option><option value="on">절약</option><option value="max">최대 절약</option></select></label>
-  <button id="theme">밝게 / 어둡게</button>
+  <div id="usage" aria-label="모델 사용량"></div>
 </aside>
 <div id="toast" hidden></div>
 <main>
-  <section id="view-home"></section>
+  <div id="subtabs">
+    <button data-view="maps" data-group="maps">게임</button>
+    <button data-view="stats" data-group="maps">접속·수익</button>
+    <button data-view="ops" data-group="maps">주간 점검</button>
+    <button data-view="feedback" data-group="maps">유저 의견</button>
+    <button data-view="board" data-group="board">진행 상황</button>
+    <button data-view="agents" data-group="board">작업 기록</button>
+    <button data-view="checks" data-group="board">자동 검사</button>
+  </div>
+  <section id="view-chat"></section>
   <section id="view-maps" hidden></section>
-  <section id="view-docs" hidden></section>
   <section id="view-stats" hidden></section>
-  <section id="view-chat" hidden></section>
   <section id="view-board" hidden></section>
   <section id="view-agents" hidden></section>
-  <section id="view-plan" hidden></section>
   <section id="view-ops" hidden></section>
   <section id="view-feedback" hidden></section>
   <section id="view-checks" hidden></section>

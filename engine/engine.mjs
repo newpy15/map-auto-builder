@@ -3,7 +3,7 @@
 import { EventEmitter } from 'node:events';
 import { join, resolve, isAbsolute, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promises as fs, readdirSync } from 'node:fs';
+import { promises as fs, readdirSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { spawn, execFile } from 'node:child_process';
 import { runAgent, killTree } from './runner.mjs';
@@ -15,7 +15,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const APP_DEFAULT_MODELS = join(HERE, '..', 'defaults', 'models.json'); // 앱 폴더 안의 기본값(프로젝트에 models.json 이 없을 때)
 
 export const DEFAULT_CONFIG = {
-  stopFile: 'tools/STOP', pollSeconds: 30, maxWakesPerHour: 12, maxFixRounds: 2, autoRetries: 1,
+  stopFile: 'tools/STOP', pollSeconds: 30, maxWakesPerHour: 50, maxFixRounds: 0 /* 0 = 수정 횟수 무제한 */, autoRetries: 1,
   taskTimeoutMinutes: 120, limitCooldownMinutes: 30, errorBackoffMinutes: 2, globalCheckMinutes: 10,
   planChecks: ['planning_axes'], opsChecks: ['legacy_terms', 'no_secret_in_files'],
   tokenSaver: 'on', // off | on | max — 토큰 절약 모드(포니테일 방식: 최소 변경·짧은 응답·필요한 파일만 읽기, 기획·점검 일감은 가볍게 실행)
@@ -24,8 +24,23 @@ export const DEFAULT_CONFIG = {
 export function studioPlace(root) {
   const dir = join(root, 'studio');
   if (!exists(dir)) return null;
-  const places = readdirSync(dir).filter((f) => /\.rbxlx?$/i.test(f) && !/^BetaMap\./i.test(f));
+  const places = readdirSync(dir).filter((f) => /\.rbxlx?$/i.test(f) && !/^BetaMap\.|-(QA|Hub)\./i.test(f)); // QA 사본·허브는 주 place 가 아니다
   return places.length === 1 ? join(dir, places[0]) : null;
+}
+
+// 파일 연결(explorer)은 PC 설정에 따라 '응용 프로그램을 찾을 수 없습니다' 창을 띄우므로 실행 파일을 직접 찾는다.
+export function findStudio(base = join(process.env.LOCALAPPDATA ?? '', 'Roblox', 'Versions')) {
+  if (!exists(base)) return null;
+  const found = readdirSync(base).map((d) => join(base, d, 'RobloxStudioBeta.exe')).filter(exists);
+  return found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? null;
+}
+
+// Studio 연결(MCP)은 Studio 가 만들어 두는 mcp.bat 이다. 각자의 CLI 설정을 고치지 않고 실행할 때 넘긴다.
+export function findStudioMcp(bat = join(process.env.LOCALAPPDATA ?? '', 'Roblox', 'mcp.bat')) { return process.platform === 'win32' && exists(bat) ? bat : null; }
+export function studioRole(role, bat, configFile) {
+  // Windows 는 shell 로 실행하므로 공백·괄호가 있는 값은 따옴표로 감싼다
+  const add = role.provider === 'codex' ? ['-c', 'mcp_servers.Roblox_Studio.command=cmd.exe', '-c', `"mcp_servers.Roblox_Studio.args=['/c','${bat}']"`] : ['--mcp-config', `"${configFile}"`];
+  return { ...role, extraArgs: [...(role.extraArgs ?? []), ...add] };
 }
 
 // 플레이어가 쓴 글을 읽는 일감(Q번호)은 명령 실행·MCP 없이, 작업 폴더 안 읽기·쓰기만 준다.
@@ -123,7 +138,7 @@ export function validateNextTasks(json, existing, models) {
 }
 
 // 업데이트마다 도는 팀. [id 접미사, 제목, 할 일, 결함 보고 형식을 붙이지 않음, 담당(Studio 가 필요 없으면 codex)]
-const REPORT = '코드는 고치지 않는다. 결함마다 번호, 재현 방법, 증거, 심각도(게임 방해/눈에 띔/사소)를 완료 파일에 발견 즉시 저장한다. 대기 중인 다른 일감이 고치기로 한 것은 적되 막힘 사유에서 뺀다. 실기기·여러 명·결제·손맛처럼 사람만 볼 수 있는 것은 미확인. 그 밖에 "게임 방해"나 "눈에 띔"이 있으면 첫 줄을 "막힘: 코드 수정 필요(N건)" 로, 없으면 "완료" 로 적는다.';
+const REPORT = 'docs/USER_FEEDBACK.md 가 있으면 읽고 항목별 반영 여부를 확인한다. 재검사(handoff/review/<이 일감 id>-defects.md 가 있을 때)에서는 거기 적힌 결함만 확인한다. 새로 본 것은 "다음 업데이트"로 적고 막힘 사유와 건수에서 뺀다. 코드는 고치지 않는다. 결함마다 번호, 재현 방법, 증거, 심각도(게임 방해/눈에 띔/사소)를 완료 파일에 발견 즉시 저장한다. 대기 중인 다른 일감이 고치기로 한 것은 적되 막힘 사유에서 뺀다. 실기기·여러 명·결제·손맛처럼 사람만 볼 수 있는 것은 미확인. 그 밖에 "게임 방해"나 "눈에 띔"이 있으면 첫 줄을 "막힘: 코드 수정 필요(N건)" 로, 없으면 "완료" 로 적는다.';
 export const TEAMS = [
   ['', '처음 하는 플레이어 시점 어색함 점검', '기능 점검표를 보지 말고 Roblox Studio 에서 Play(1인)해 처음 하는 플레이어처럼 처음부터 결과 화면까지 해 본다. 움직임은 video_capture(안 되면 0.2초 간격 연속 촬영)로 본다. 겹침·뚫림·떠 있음·끊김·늦은 반응·헷갈리는 안내, 길을 잃거나 막히는 동선·쓸모없는 구역을 찾는다.'],
   ['art', '아트·애니메이션팀 점검', 'Roblox Studio 에서 Play 해 무기·캐릭터·좀비·상자·맵의 외형과 움직임을 촬영해 본다. 상자 모양 그대로인 물건, 서로 구분 안 되는 무기, 드는 자세·공격·피격·죽음 동작이 없거나 같은 것, 색·재질·조명이 어긋난 것을 찾는다.'],
@@ -134,6 +149,8 @@ export const TEAMS = [
   ['mkt', '마케팅팀 자료 작성', 'Studio 는 쓰지 않는다. docs/GAME_DESIGN.md 와 src 를 근거로 docs/marketing/README.md 에 게임 제목 후보, 한 줄 소개와 설명문(한/영), 아이콘·썸네일 구도 3안(실제 게임 장면만, 촬영할 장면 설명), 검색 키워드, 첫 주 홍보 계획, 광고 실험안(예산은 사람 결정)을 쓰고 지난 버전이 있으면 갱신한다. 게시·결제·광고 집행은 하지 않는다. 게임에 없는 기능을 광고하지 않는다.', true, 'codex'],
   ['biz', '수익화팀 점검', 'Studio 는 쓰지 않는다. src·data·docs/GAME_DESIGN.md 를 읽어 상점·상품·가격·코인 흐름·구매 유도 시점·영수증 처리를 점검한다. 살 이유가 없는 상품, 코인이 남거나 모자라는 구간, 구매가 실패하거나 중복 지급되는 경로, 금지 항목(성능 판매, 상자 직접 판매)을 찾는다. 코드 결함은 최소 변경으로 고치고, 가격·확률 변경과 새 상품은 제안으로만 완료 파일에 [가설]로 적는다. 끝나면 완료 파일 첫 줄에 "완료".', true, 'codex'],
   ['policy', '정책·심사팀 점검', 'Studio 는 쓰지 않는다. Roblox 의 현재 정책(유료 랜덤 아이템 확률 표시와 PolicyService 제한, 연령·콘텐츠 설문, 채팅·신고, 타인 상표·저작물)을 공식 문서로 확인하고 src·data·생성 place·docs 를 대조한다. 위반은 최소 변경으로 고치고, 사람이 대시보드에서 해야 할 것(설문·상품 설정)은 목록으로 적는다. 확인한 문서 주소를 남긴다. 끝나면 완료 파일 첫 줄에 "완료".', true, 'codex'],
+  ['trend', '트렌드팀 조사(디자인·재미)', 'Studio 는 쓰지 않는다. 디자인(허브·색·UI·섬네일)과 핵심 재미(첫 30초·전투·협동)를 맡는다. 웹 검색으로 지금 Roblox 인기 상위(전체 top 10 과 디펜스·좀비·코옵 상위)를 조사한다. 출처 링크와 조사 날짜를 적고 확인 못 한 것은 추측이라고 표시한다. 매출액은 비공개이므로 지어내지 않는다. 맡은 분야에서 더 필요한 항목은 스스로 추가하고 이유를 한 줄 적는다. 끝에 우리 게임에 적용할 것을 효과·비용 순으로 최대 5개 적는다. 남의 캐릭터·맵·아트·이름은 베끼지 않고, 사용자 정보와 프로젝트 내용은 검색어에 넣지 않는다. 코드는 고치지 않는다. 결과는 docs/research/trend_play.md 에 적고 이전 내용과 달라진 점을 따로 적는다. 그리고 docs/reports/ 에 사용자가 읽을 쉬운 한국어 보고서(결론 먼저, 표, 30줄 안팎)를 남긴다.', true],
+  ['trend2', '트렌드팀 조사(수익·성장·기술)', 'Studio 는 쓰지 않는다. BM·수익, 인기 이유·성장·업데이트 주기, 모바일·성능·심사를 맡는다. 웹 검색으로 지금 Roblox 인기 상위(전체 top 10 과 디펜스·좀비·코옵 상위)를 조사한다. 출처 링크와 조사 날짜를 적고 확인 못 한 것은 추측이라고 표시한다. 매출액은 비공개이므로 지어내지 않는다. 맡은 분야에서 더 필요한 항목은 스스로 추가하고 이유를 한 줄 적는다. 끝에 우리 게임에 적용할 것을 효과·비용 순으로 최대 5개 적는다. 남의 캐릭터·맵·아트·이름은 베끼지 않고, 사용자 정보와 프로젝트 내용은 검색어에 넣지 않는다. 코드는 고치지 않는다. 결과는 docs/research/trend_biz.md 에 적고 이전 내용과 달라진 점을 따로 적는다. 그리고 docs/reports/ 에 사용자가 읽을 쉬운 한국어 보고서(결론 먼저, 표, 30줄 안팎)를 남긴다.', true, 'codex'],
   ['pd', '총괄 PD 우선순위 정리', 'Studio 는 쓰지 않는다. 이번 업데이트의 모든 팀 완료 파일(handoff/done/Z*)과 막힌 일감 보고(handoff/blocked)를 읽고 docs/reports/priority.md 에 겹치는 결함을 합쳐 우선순위(지금 고침/다음 업데이트/안 함)와 이유, 출시해도 되는지 판단, 사람이 할 일을 1쪽으로 쓴다. 게임 코드는 고치지 않는다. 끝나면 완료 파일 첫 줄에 "완료".', true, 'codex'],
 ];
 
@@ -214,7 +231,7 @@ export class Engine extends EventEmitter {
     }
     const tasks = this.tasks.map((t) => {
       const s = this.state?.tasks?.[t.id] ?? {};
-      return { id: t.id, role: t.role, model: this.roleName(t.role), title: t.title, status: s.status ?? 'todo', fixRounds: s.fixRounds ?? 0, reason: s.reason ?? '', deps: t.deps ?? [], gate: t.gate ?? null, gateKind: t.gateKind ?? null, doc: t.doc ?? null, stuck: this.stuck(t) };
+      return { id: t.id, role: t.role, model: s.madeBy && s.madeBy !== t.role ? `${this.roleName(s.madeBy)}(이어받음)` : this.roleName(t.role), title: t.title, status: s.status ?? 'todo', fixRounds: s.fixRounds ?? 0, reason: s.reason ?? '', deps: t.deps ?? [], gate: t.gate ?? null, gateKind: t.gateKind ?? null, doc: t.doc ?? null, stuck: this.stuck(t) };
     });
     return {
       tokenSaver: this.cfg.tokenSaver, mode: this.mode, liveops: this.state?.liveops ?? {}, headline: this.headline ?? '', root: this.root, tasks, roles,
@@ -423,7 +440,7 @@ export class Engine extends EventEmitter {
   // ---------- 지시문/프롬프트 ----------
   briefText(t) {
     const author = this.models.roles[t.role];
-    const rev = this.models.roles[this.otherRole(t.role)];
+    const rev = this.models.roles[this.reviewer(t)];
     const L = [];
     L.push(`# 일감 ${t.id} — ${t.title}  (담당: ${author.name})`);
     L.push('', exists(join(this.root, 'tools', 'ledger.json'))
@@ -438,7 +455,7 @@ export class Engine extends EventEmitter {
     for (const h of this.state.tasks[t.id]?.history ?? []) {
       if (h.kind === 'review') L.push('', `## 검토 요청 (검토 담당: ${rev.name})`, `handoff/done/${t.id}.md 의 바뀐 파일만 읽고 기획·계약·지시 장부와 맞는지 본다. 결과는 handoff/review/${t.id}.md 첫 줄에 '통과' 또는 '수정요청: 이유'. 수정요청은 일감당 ${this.cfg.maxFixRounds}회까지.`);
       else if (h.kind === 'fix' && h.n == null) L.push('', '## 직전에 실패한 이유(같은 실패를 반복하지 않는다)', h.reason);
-      else if (h.kind === 'fix') L.push('', `## 수정 요청 ${h.n}/${this.cfg.maxFixRounds} (${h.source})`, h.reason, `반영 후 handoff/done/${t.id}.md 를 다시 만든다(첫 줄 '완료').`);
+      else if (h.kind === 'fix') L.push('', `## 수정 요청 ${h.n}${this.cfg.maxFixRounds ? `/${this.cfg.maxFixRounds}` : ''} (${h.source})`, h.reason, `반영 후 handoff/done/${t.id}.md 를 다시 만든다(첫 줄 '완료').`);
     }
     return L.join('\n') + '\n';
   }
@@ -447,12 +464,14 @@ export class Engine extends EventEmitter {
   // 클로드는 Studio 를 직접 켜지 못하므로, Studio 를 보는 일감 전에 앱이 켠다.
   async ensureStudio(item) {
     const t = this.tasks.find((x) => x.id === item.taskId);
-    const place = needsStudio(item.role, t) && process.platform === 'win32' ? studioPlace(this.root) : null;
+    const place = needsStudio(item.from ?? item.role, t) && process.platform === 'win32' ? studioPlace(this.root) : null;
+    const exe = this.opts.studioExe !== undefined ? this.opts.studioExe : findStudio(); // 시험은 null 로 끈다
     if (!place) return;
+    if (!exe) return this.log(`Roblox Studio 실행 파일이 없습니다(${item.taskId}). Studio 를 설치하거나 직접 켜 주세요.`);
     const list = await new Promise((r) => execFile('tasklist', ['/FI', 'IMAGENAME eq RobloxStudioBeta.exe', '/NH'], (e, out) => r(e ? null : out)));
     if (list === null || list.includes('RobloxStudioBeta')) return;
     await this.log(`Roblox Studio 가 꺼져 있어 켭니다(${item.taskId}). 창을 최소화하지 마세요.`);
-    spawn('explorer.exe', [place], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+    spawn(exe, [place], { detached: true, stdio: 'ignore' }).on('error', (e) => this.log(`Studio 실행 실패: ${e.message}`)).unref();
     await new Promise((r) => setTimeout(r, 30_000)); // Studio 가 뜨고 MCP 가 연결될 시간
   }
 
@@ -462,7 +481,7 @@ export class Engine extends EventEmitter {
     const head = `[JOB kind=${item.kind} task=${item.taskId ?? '-'} role=${item.role}]\n당신은 ${name} 입니다. 작업 폴더: ${this.root}\n화면·마우스·키보드 조작 금지. API 키를 파일에 쓰지 않는다.\nPowerShell 로 파일을 읽을 때는 Get-Content -Encoding utf8 을 쓴다(빼면 한글이 깨진다).\n${saver ? saver + '\n' : ''}`;
     if (item.kind === 'manual') return `${head}\n사용자의 수동 지시입니다. 수행하고 결과를 간단히 답하세요.\n\n${item.text}\n`;
     const t = this.tasks.find((x) => x.id === item.taskId);
-    const studio = item.role === 'studio' || /Studio/i.test(t?.title ?? '') ? '\nStudio 검증 규칙: 열린 place 가 검증 대상이고 내용이 디스크 파일과 같으면 닫지 말고 그대로 Play 한다. 이 프로젝트의 생성 스크립트가 만든 place 를 다시 열어야 하면 close_place 전에 save_place 로 저장 창을 피하고, 생성 스크립트를 다시 실행해 파일을 되돌린 뒤 연다. 사용자가 만든 place 는 저장하지 말고 막힘으로 보고한다.\n' : '';
+    const studio = (item.from ?? item.role) === 'studio' || /Studio/i.test(t?.title ?? '') ? '\nStudio 검증 규칙: 열린 place 가 검증 대상이고 내용이 디스크 파일과 같으면 닫지 말고 그대로 Play 한다. 이 프로젝트의 생성 스크립트가 만든 place 를 다시 열어야 하면 close_place 전에 save_place 로 저장 창을 피하고, 생성 스크립트를 다시 실행해 파일을 되돌린 뒤 연다. 사용자가 만든 place 는 저장하지 말고 막힘으로 보고한다.\n' : '';
     const brief = t ? this.briefText(t) : '';
     const design = exists(join(this.root, 'docs', 'DESIGN_BAR.md')) ? '\n맵·화면의 모습이 바뀌는 일감은 만들 때도 검토할 때도 docs/DESIGN_BAR.md 를 합격 기준으로 쓴다.\n' : '';
     const act = {
@@ -471,7 +490,8 @@ export class Engine extends EventEmitter {
       review: `아래 지시문의 '검토 요청'을 수행하고 결과를 handoff/review/${item.taskId}.md 로 남긴다.`,
       nudge: `이전 실행에서 완료 파일이 없었다. 진행 상황을 handoff/done/${item.taskId}.md 에 적는다(끝났으면 첫 줄 '완료', 막혔으면 '막힘: 이유').`,
     }[item.kind];
-    return `${head}${studio}${design}${act}\n\n--- 지시문 ---\n${brief}`;
+    const took = item.from ? `\n${this.roleName(item.from)} 가 사용량 한도로 멈춘 일을 당신이 이어받습니다. 이미 바뀐 파일이 있는지 먼저 보고 거기서 이어서 하세요.\n` : '';
+    return `${head}${took}${studio}${design}${act}\n\n--- 지시문 ---\n${brief}`;
   }
 
   // ---------- 전송 큐(outbox) -> 직접 실행 ----------
@@ -487,6 +507,17 @@ export class Engine extends EventEmitter {
     return join(this.root, 'handoff', item.kind === 'review' ? 'review' : 'done', `${item.taskId}.md`);
   }
 
+  // 사용량 한도로 멈춘 쪽
+  limited(role) { const rs = this.state.roles[role]; return !!rs?.limited && rs.cooldownUntil > Date.now(); }
+  // 검토는 만든 쪽이 아닌 모델이 한다(이어받아 만들었으면 원래 담당이 검토)
+  reviewer(t) { const o = this.otherRole(t.role); return this.state?.tasks[t.id]?.madeBy === o ? t.role : o; }
+  get studioMcp() { return this.opts.studioMcp !== undefined ? this.opts.studioMcp : findStudioMcp(); }
+  // 한도에 걸린 쪽 일을 대신 해도 되는지. 검토(자기 검토 금지), 수동 지시, 플레이어 글(Q)은 기다린다. Studio 일감은 Studio 연결이 있을 때만
+  canTakeOver(owner, taskId, kind) {
+    const t = this.tasks.find((x) => x.id === taskId);
+    return !!t && kind !== 'review' && kind !== 'manual' && !isFeedback(taskId) && (!needsStudio(owner, t) || !!this.studioMcp);
+  }
+
   async dispatch() {
     const { state, cfg } = this;
     const hourAgo = Date.now() - 3_600_000;
@@ -498,22 +529,40 @@ export class Engine extends EventEmitter {
       state.wakes.push(Date.now());
       this.startJob(item);
     }
-    state.outbox = keep;
+    // 남은 것 중 한도에 걸린 쪽 일은, 여유 있는 쪽이 자기 일이 없을 때 이어받는다
+    state.outbox = keep.filter((item) => {
+      if (this.mode === 'paused' || !this.limited(item.role) || !this.canTakeOver(item.role, item.taskId, item.kind)) return true;
+      const by = this.otherRole(item.role); const rs = state.roles[by];
+      if (rs?.held || this.jobs.has(by) || rs?.cooldownUntil > Date.now() || state.wakes.length >= cfg.maxWakesPerHour) return true;
+      state.wakes.push(Date.now());
+      this.startJob({ ...item, role: by, from: item.role });
+      return false;
+    });
   }
   startJob(item) {
     const base = this.models.roles[item.role];
     const role = isFeedback(item.taskId) && base.provider === 'claude' ? restrictRole(base) : this.leanFor(item) ? { ...base, extraArgs: [...(base.extraArgs ?? []), ...LEAN_FLAGS] } : base;
     const entry = { item, child: null, startedAt: Date.now(), aborted: false };
     this.jobs.set(item.role, entry);
+    const s = item.taskId ? this.state.tasks[item.taskId] : null;
+    if (s && item.kind !== 'review') s.madeBy = item.role;
+    if (item.from) this.log(`${this.roleName(item.from)} 사용량 한도 -> ${this.roleName(item.role)} 가 ${item.taskId} 를 이어받음`, { role: item.role });
     this.log(`실행 ${this.roleName(item.role)} ${item.kind}${item.taskId ? ' ' + item.taskId : ''}`, { role: item.role });
     this.emitState();
     (async () => {
       let r;
       try {
         await this.ensureStudio(item);
+        let run = role;
+        const bat = this.studioMcp;
+        if (bat && !isFeedback(item.taskId) && needsStudio(item.from ?? item.role, this.tasks.find((x) => x.id === item.taskId))) {
+          const file = join(this.hdir, 'studio-mcp.json');
+          if (base.provider === 'claude') await writeJson(file, { mcpServers: { Roblox_Studio: { command: 'cmd.exe', args: ['/c', bat] } } });
+          run = studioRole(role, bat, file);
+        }
         const prompt = await this.buildPrompt(item);
         if (entry.aborted) throw new Error('중지됨');
-        r = await runAgent({ role, cwd: this.root, prompt, env: childEnv(), timeoutMs: this.cfg.taskTimeoutMinutes * 60_000, onLine: (l) => this.agentLine(item.role, item.taskId, l), onUsage: (u) => this.noteUsage(item.role, u), onSpawn: (c) => { entry.child = c; if (entry.aborted) killTree(c); } });
+        r = await runAgent({ role: run, cwd: this.root, prompt, env: childEnv(), timeoutMs: this.cfg.taskTimeoutMinutes * 60_000, onLine: (l) => this.agentLine(item.role, item.taskId, l), onUsage: (u) => this.noteUsage(item.role, u), onSpawn: (c) => { entry.child = c; if (entry.aborted) killTree(c); } });
       } catch (e) { r = { code: -1, tail: `실행 오류: ${e.message}`, limit: false }; }
       this.results.push({ item, r, aborted: entry.aborted });
       this.jobs.delete(item.role);
@@ -527,24 +576,25 @@ export class Engine extends EventEmitter {
       const rs = (this.state.roles[item.role] ??= { cooldownUntil: 0, errors: 0 });
       const s = item.taskId ? this.state.tasks[item.taskId] : null;
       const name = this.roleName(item.role);
-      if (aborted) { await this.log(`${name} 실행이 중단됨(${item.kind} ${item.taskId ?? ''})`); if (item.kind !== 'manual') this.state.outbox.unshift({ ...item }); continue; }
+      const { from, ...queued } = item; queued.role = from ?? item.role; // 다시 줄 설 때는 원래 담당에게
+      if (aborted) { await this.log(`${name} 실행이 중단됨(${item.kind} ${item.taskId ?? ''})`); if (item.kind !== 'manual') this.state.outbox.unshift(queued); continue; }
       const f = this.expectedFile(item);
       const hasFile = f && exists(f);
       if (r.code !== 0 && !hasFile) {
         rs.errors = (rs.errors ?? 0) + 1;
         const mins = r.limit ? this.cfg.limitCooldownMinutes : Math.min(30, this.cfg.errorBackoffMinutes * 2 ** (rs.errors - 1));
-        rs.cooldownUntil = Date.now() + mins * 60_000;
+        rs.cooldownUntil = Date.now() + mins * 60_000; rs.limited = !!r.limit;
         await this.log(`${name} 실행 실패: ${r.limit ? '[한도] ' : ''}코드 ${r.code} ${(r.tail ?? '').split('\n').pop().slice(0, 120)} -> ${mins}분 대기`);
         if (item.kind === 'manual') continue;
         if (rs.errors >= 4 && !r.limit) { if (s) await this.block(this.tasks.find((t) => t.id === item.taskId), s, `${name} 실행이 ${rs.errors}회 연속 실패`); continue; }
-        this.state.outbox.unshift({ ...item });
+        this.state.outbox.unshift(queued);
         continue;
       }
-      rs.errors = 0;
+      rs.errors = 0; rs.limited = false;
       if (item.kind === 'manual') { await this.log(`${name} 수동 지시 처리 끝`); continue; }
       if (!hasFile && s && ['running', 'reviewing'].includes(s.status)) {
         const t = this.tasks.find((x) => x.id === item.taskId);
-        if (!s.nudged) { s.nudged = true; this.enqueue(item.role, item.taskId, item.kind === 'review' ? 'review' : 'nudge'); await this.log(`${item.taskId}: 실행이 끝났지만 ${item.kind === 'review' ? '검토' : '완료'} 파일이 없어 재요청`); }
+        if (!s.nudged) { s.nudged = true; this.enqueue(queued.role, item.taskId, item.kind === 'review' ? 'review' : 'nudge'); await this.log(`${item.taskId}: 실행이 끝났지만 ${item.kind === 'review' ? '검토' : '완료'} 파일이 없어 재요청`); }
         else await this.block(t, s, `${item.kind === 'review' ? '검토' : '완료'} 파일을 두 번 요청했지만 만들어지지 않음`);
       }
     }
@@ -553,7 +603,8 @@ export class Engine extends EventEmitter {
   // ---------- 상태 전이 ----------
   async block(t, s, reason) {
     // 검증 일감(Claude)은 코드를 못 고친다. 수정 요청이 한도를 넘거나 사유가 코드 수정이면 수정 일감을 만들고 그 뒤에 다시 검증한다(일감당 두 번).
-    if ((s.fixSpawns ?? (s.spawnedFix ? 1 : 0)) < 2 && (s.fixRounds > this.cfg.maxFixRounds || /코드 (수정|고)/.test(reason)) && this.models.roles[t.role]?.provider === 'claude' && /검증|채점|점검|감사|확인/.test(t.title)) return this.spawnFix(t, s, reason);
+    const max = this.cfg.maxFixRounds; // 0 이면 수정 일감 수도 제한하지 않는다
+    if ((!max || (s.fixSpawns ?? (s.spawnedFix ? 1 : 0)) < 2) && ((max && s.fixRounds > max) || /코드 (수정|고)/.test(reason)) && this.models.roles[t.role]?.provider === 'claude' && /검증|채점|점검|감사|확인/.test(t.title)) return this.spawnFix(t, s, reason);
     if ((s.autoRetried ?? 0) < this.cfg.autoRetries) {
       s.autoRetried = (s.autoRetried ?? 0) + 1;
       await this.log(`자동 재시도 ${t.id} ${s.autoRetried}/${this.cfg.autoRetries}: ${reason.slice(0, 120)}`);
@@ -592,14 +643,14 @@ export class Engine extends EventEmitter {
   }
   async requestFix(t, s, source, reason) {
     s.fixRounds = (s.fixRounds ?? 0) + 1;
-    if (s.fixRounds > this.cfg.maxFixRounds) return this.block(t, s, `수정 ${this.cfg.maxFixRounds}회 초과: ${reason.slice(0, 200)}`);
+    if (this.cfg.maxFixRounds && s.fixRounds > this.cfg.maxFixRounds) return this.block(t, s, `수정 ${this.cfg.maxFixRounds}회 초과: ${reason.slice(0, 200)}`);
     s.history.push({ kind: 'fix', n: s.fixRounds, source, reason });
     s.status = 'running'; s.startedAt = Date.now(); s.nudged = false; s.reasked = false;
     await fs.rm(join(this.root, 'handoff', 'done', `${t.id}.md`), { force: true });
     await fs.rm(join(this.root, 'handoff', 'review', `${t.id}.md`), { force: true });
     await this.writeBrief(t);
     this.enqueue(t.role, t.id, 'fix');
-    await this.log(`수정 요청 ${t.id} ${s.fixRounds}/${this.cfg.maxFixRounds} (${source})`);
+    await this.log(`수정 요청 ${t.id} ${s.fixRounds}${this.cfg.maxFixRounds ? `/${this.cfg.maxFixRounds}` : ''} (${source})`);
   }
 
   async onRunning(t, s) {
@@ -629,13 +680,13 @@ export class Engine extends EventEmitter {
     s.history.push({ kind: 'review' });
     await fs.rm(join(this.root, 'handoff', 'review', `${t.id}.md`), { force: true });
     await this.writeBrief(t);
-    this.enqueue(this.otherRole(t.role), t.id, 'review');
-    await this.log(`점검 통과, 검토 요청 ${t.id} -> ${this.roleName(this.otherRole(t.role))}`);
+    this.enqueue(this.reviewer(t), t.id, 'review');
+    await this.log(`점검 통과, 검토 요청 ${t.id} -> ${this.roleName(this.reviewer(t))}`);
   }
   async onReviewing(t, s) {
     if (this.pendingFor(t.id)) return;
     const reviewFile = join(this.root, 'handoff', 'review', `${t.id}.md`);
-    if (!exists(reviewFile)) { this.enqueue(this.otherRole(t.role), t.id, 'review'); return; }
+    if (!exists(reviewFile)) { this.enqueue(this.reviewer(t), t.id, 'review'); return; }
     const first = await firstLine(reviewFile);
     if (first.startsWith('통과')) { s.status = 'passed'; await this.log(`통과 ${t.id} (검토 통과)`); return; }
     if (first.startsWith('수정요청')) return this.requestFix(t, s, '교차 검토', first.replace(/^수정요청[:：]?\s*/, '') || '(이유 없음)');
@@ -647,7 +698,9 @@ export class Engine extends EventEmitter {
   busy(role) {
     return this.tasks.some((t) => {
       const s = this.state.tasks[t.id];
-      return (t.role === role && s.status === 'running') || (s.status === 'reviewing' && this.otherRole(t.role) === role);
+      // 한도에 걸린 동안에는, 기다려야만 하는 일(검토, Studio)이 다음 일감을 막지 않게 한다
+      if (this.limited(role) && (s.status === 'reviewing' || !this.canTakeOver(role, t.id, 'start'))) return false;
+      return (t.role === role && s.status === 'running') || (s.status === 'reviewing' && this.reviewer(t) === role);
     });
   }
   depsPassed(t) { return (t.deps ?? []).every((d) => this.state.tasks[d]?.status === 'passed'); }
@@ -695,6 +748,7 @@ export class Engine extends EventEmitter {
         for (const t of this.tasks) {
           const s = state.tasks[t.id];
           if (t.role !== role || s.status !== 'todo' || !this.depsPassed(t)) continue;
+          if (this.limited(role) && t.gate !== 'human' && !this.canTakeOver(role, t.id, 'start')) continue;
           if (t.gate === 'human') { s.status = 'human'; s.reason = t.gateReason ?? '사람 확인 필요'; await this.decision(`gate-${t.id}`, `${t.id} ${t.title}: ${s.reason}`); continue; }
           await this.startTask(t);
           break;
